@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.26
+
+Anti-z-fighting fixes for replay passes, stronger inter-shader/viewport bias separation, and faster `separateCoplanar()`; 100% backwards-compatible.
+
+- **Replay-pass viewport tiering & `_baseMaxDepth` headroom (`src/passes.ts`)**: `RenderPass.encode()` now runs same-pipeline viewport `maxDepth` tiering and inherits `depthTex._baseMaxDepth` on `replay` passes (e.g., per-space foreign site passes) as well as direct passes, and clearing passes with `autoDepthBias` always reserve `VIEWPORT_BASE_MAX_D` (`1 - 4e-5`) headroom so downstream `clear: false` / `replay` passes never clamp their tiers against `1.0`.
+- **Stronger disjoint bias bands & viewport tiers (`src/passes.ts`)**: increased per-shader front slot spacing (`s * 28` ULPs, `s * 0.035` slope, 7× wider) and back slot spacing (`s * 8`, `s * 0.012`) across strictly disjoint `terrain < back < base < detail < decal < overlay` bands, and widened viewport tiering step from `1.2e-6` to `4e-6`.
+- **Sparse-plane `separateCoplanar()` optimization (`src/coplanar.ts`)**: builds vertex position keys and directed half-edge maps only for triangles in plane buckets (and 26-normal × ±1-plane neighbors) containing overlapping pairs, cutting allocation and runtime dramatically on large meshes with sparse overlaps.
+
 ## 0.2.25
 
 Faster shader builds (Vite plugin); output byte-identical.

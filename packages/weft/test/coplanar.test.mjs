@@ -234,13 +234,80 @@ test('same-pipeline multi-draws step viewport maxDepth dynamically with 0 extra 
   });
   scene.encode(makeEnc());
   assert.deepEqual(log, [
-    ['vp', 0, 0.99999], ['draw'],
-    ['vp', 0, 0.9999912], ['draw'],
-    ['vp', 0, 0.9999924], ['draw'],
+    ['vp', 0, 0.99996], ['draw'],
+    ['vp', 0, 0.999964], ['draw'],
+    ['vp', 0, 0.999968], ['draw'],
   ]);
   log.length = 0;
   fx.encode(makeEnc());
-  assert.deepEqual(log, [['vp', 0, 0.99999], ['draw']], 'readOnly pass inherits scene baseMaxDepth');
+  assert.deepEqual(log, [['vp', 0, 0.99996], ['draw']], 'readOnly pass inherits scene baseMaxDepth');
+});
+
+test('replay pass (e.g. foreign space) inherits baseMaxDepth and tiers same-pipeline draws even when clearing pass had 1 draw', async () => {
+  const kit = fakeKit();
+  kit.size = { render: [640, 360], canvas: [640, 360] };
+  kit.screenView = () => ({});
+  const dTex = depthTex(kit);
+  const shBase = shader('test/base.wgsl', TRI);
+  const shSpace = shader('test/space.wgsl', TRI);
+  // Main scene pass has only 1 draw (no collisions of its own), but reserves baseMaxD headroom for downstream passes
+  const scene = new RenderPass(kit, { label: 'scene', color: [{ target: 'screen' }], depth: { target: dTex, clear: 0 } });
+  scene.draw(shBase, { label: 'terrain' });
+  // Foreign space source pass has 3 draws sharing one pipeline, replayed with clear: false
+  const src = new RenderPass(kit, { label: 'space.src', color: [{ target: 'screen', clear: false }], depth: { target: dTex, clear: false }, enabled: false });
+  src.draw(shSpace, { label: 'outer' });
+  src.draw(shSpace, { label: 'inner' });
+  src.draw(shSpace, { label: 'plaza' });
+  const replay = new RenderPass(kit, { label: 'space.replay', color: [{ target: 'screen', clear: false }], depth: { target: dTex, clear: false }, replay: src });
+  await kit.ready();
+
+  const log = [];
+  const makeEnc = () => ({
+    beginRenderPass: () => ({
+      setViewport: (_x, _y, _w, _h, minD, maxD) => log.push(['vp', +minD.toFixed(7), +maxD.toFixed(7)]),
+      setScissorRect() {}, setPipeline() {}, setBindGroup() {}, setVertexBuffer() {}, setIndexBuffer() {},
+      draw: () => log.push(['draw']), drawIndexed() {}, drawIndirect() {}, drawIndexedIndirect() {}, end() {},
+    }),
+  });
+  scene.encode(makeEnc());
+  assert.deepEqual(log, [['vp', 0, 0.99996], ['draw']], 'clearing pass reserves baseMaxDepth headroom');
+  log.length = 0;
+  replay.encode(makeEnc());
+  assert.deepEqual(log, [
+    ['vp', 0, 0.99996], ['draw'],
+    ['vp', 0, 0.999964], ['draw'],
+    ['vp', 0, 0.999968], ['draw'],
+  ], 'replay pass inherits baseMaxDepth and steps colliding same-pipeline draws cleanly');
+});
+
+test('depthLayer front and back bias bands stay strictly disjoint across all 32 shader slots', async () => {
+  const kit = fakeKit();
+  const dTex = depthTex(kit);
+  const pass = new RenderPass(kit, { label: 'scene', color: [{ target: 'screen' }], depth: { target: dTex, clear: 0 } });
+  const layers = ['base', 'detail', 'decal', 'overlay'];
+  // Fill all 32 slots per layer with cull: 'none' so both front and back pipelines are created
+  for (let l = 0; l < layers.length; l++) {
+    for (let s = 0; s < 32; s++) {
+      pass.draw(shader(`test/band-${l}-${s}.wgsl`, TRI), { label: `l${l}.s${s}`, depthLayer: layers[l], cull: 'none' });
+    }
+  }
+  await pass.ready();
+  const rangeOf = (prefix, suffix) => {
+    const ds = kit.compiled.filter((d) => d.label.startsWith(prefix) && (suffix ? d.label.endsWith(suffix) : !d.label.endsWith('.back'))).map((d) => d.depthStencil);
+    return {
+      minB: Math.min(...ds.map((x) => x.depthBias)), maxB: Math.max(...ds.map((x) => x.depthBias)),
+      minS: Math.min(...ds.map((x) => x.depthBiasSlopeScale)), maxS: Math.max(...ds.map((x) => x.depthBiasSlopeScale)),
+    };
+  };
+  const ordered = [];
+  for (let l = 0; l < layers.length; l++) {
+    ordered.push({ name: `${layers[l]}.back`, ...rangeOf(`l${l}.`, '.back') });
+    ordered.push({ name: `${layers[l]}.front`, ...rangeOf(`l${l}.`, '') });
+  }
+  for (let i = 1; i < ordered.length; i++) {
+    assert.ok(ordered[i].minB > ordered[i - 1].maxB, `${ordered[i].name} minB (${ordered[i].minB}) > ${ordered[i - 1].name} maxB (${ordered[i - 1].maxB})`);
+    assert.ok(ordered[i].minS > ordered[i - 1].maxS, `${ordered[i].name} minS (${ordered[i].minS}) > ${ordered[i - 1].name} maxS (${ordered[i - 1].maxS})`);
+  }
 });
 
 test('injectInstanceBias wraps @vertex entries with instance_index, preserves lines, and passes.ts enables only for static instanced draws', async () => {
