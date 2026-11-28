@@ -16,7 +16,9 @@ import { join, dirname, resolve, isAbsolute, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { compileWgsl, writeDeclaration, manifestEntry, buildShaderManifest, type CompiledShader, type ShaderManifest, type ShaderManifestEntry } from './wgsl.js';
+import { availableParallelism } from 'node:os';
+import { Worker } from 'node:worker_threads';
+import { compileWgsl, writeDeclaration, manifestEntry, buildShaderManifest, type CompiledShader, type CompileOptions, type ShaderManifest, type ShaderManifestEntry } from './wgsl.js';
 export { buildShaderManifest, manifestEntry, type ShaderManifest, type ShaderManifestEntry };
 import { splitDeclarations } from './lean.js';
 
@@ -40,6 +42,49 @@ export interface WeftOptions {
   /** write a portable ShaderManifest JSON (`version: 1`, expanded WGSL + reflection + line map) on build:
    *  a path resolved from Vite `root` (e.g. `'../crates/world-native/shaders.manifest.json'`), or `false` (default) */
   manifest?: string | false;
+  /** where compiled shaders are kept between runs, keyed by their expanded source (an unchanged shader isn't parsed
+   *  again): a directory resolved from Vite `root`, or `false` for none. Default `node_modules/.cache/weft-wgsl`.
+   *  The environment's `WEFT_WGSL_CACHE` overrides it (a directory, or `0` for none) */
+  cache?: string | false;
+}
+
+/** the cache's size kept: past this many entries the oldest half goes */
+const CACHE_KEEP = 3000;
+
+/** compile every file, across worker threads when there are enough to share (WEFT_WGSL_WORKERS: how many; 0 for
+ *  none): the results by file, a file that doesn't compile left out */
+export async function compileAll(files: string[], o: CompileOptions): Promise<Map<string, CompiledShader>> {
+  const out = new Map<string, CompiledShader>();
+  const want = process.env.WEFT_WGSL_WORKERS !== undefined ? Number(process.env.WEFT_WGSL_WORKERS) : Math.min(8, availableParallelism() - 1);
+  const n = Math.min(Math.floor(files.length / 8), want);
+  let url: URL | undefined = new URL('./wgsl-worker.js', import.meta.url);
+  try { if (url.protocol !== 'file:' || !existsSync(fileURLToPath(url))) url = undefined; } catch { url = undefined; }
+  if (!url || !(n >= 2)) {
+    for (const f of files) { try { out.set(f, compileWgsl(f, o)); } catch { /* reported when imported */ } }
+    return out;
+  }
+  let next = 0;
+  await Promise.all(Array.from({ length: n }, () => new Promise<void>((done) => {
+    const w = new Worker(url!, { workerData: o });
+    const feed = () => {
+      if (next < files.length) w.postMessage(files[next++]);
+      else { void w.terminate(); done(); }
+    };
+    w.on('message', (m: { file: string; s?: CompiledShader }) => { if (m.s) out.set(m.file, m.s); feed(); });
+    // (a worker that fails leaves its file to be compiled when it's imported)
+    w.on('error', () => done());
+    feed();
+  })));
+  return out;
+}
+
+function pruneCache(dir: string) {
+  try {
+    const names = readdirSync(dir).filter((f) => f.endsWith('.json'));
+    if (names.length <= CACHE_KEEP) return;
+    const aged = names.map((f) => { const p = join(dir, f); return { p, t: statSync(p).mtimeMs }; }).sort((a, b) => a.t - b.t);
+    for (const { p } of aged.slice(0, aged.length - (CACHE_KEEP >> 1))) rmSync(p, { force: true });
+  } catch { /* none yet */ }
 }
 
 export const PACKAGE = '@ericrius1/weft';
@@ -77,7 +122,19 @@ export function weft(opts: WeftOptions = {}): Plugin {
   const mtime = (f: string) => { try { return statSync(f).mtimeMs; } catch { return -1; } };
   const typesFrom = opts.typesFrom ?? PACKAGE;
   const runtime = opts.runtime ?? `${PACKAGE}/runtime`;
-  const compile = (file: string) => compileWgsl(file, { root, libs, lean: opts.lean, autoInstanceBias: opts.autoInstanceBias });
+  let cacheDir: string | undefined;
+  const compileOpts = (): CompileOptions => ({ root, libs, lean: opts.lean, autoInstanceBias: opts.autoInstanceBias, cache: cacheDir });
+  // (a build compiles each shader once: the start's pass, kept for its load. A dev server compiles again on every load,
+  // as files change, from the disk cache when the source is unchanged)
+  const memo = new Map<string, CompiledShader>();
+  const compile = (file: string) => {
+    const k = resolve(file);
+    const hit = isBuild ? memo.get(k) : undefined;
+    if (hit) return hit;
+    const s = compileWgsl(file, compileOpts());
+    if (isBuild) memo.set(k, s);
+    return s;
+  };
   const declare = (file: string, s: CompiledShader) => {
     if (opts.types === false || file.includes('/node_modules/') || file.includes('\\node_modules\\')) return;
     writeDeclaration(file, s, typesFrom, { file, root, sharedTypes: opts.sharedTypes });
@@ -156,15 +213,25 @@ export function weft(opts: WeftOptions = {}): Plugin {
       isBuild = c.command === 'build';
       libs = { weft: weftShaders };
       for (const [k, v] of Object.entries(opts.libs ?? {})) libs[k] = shaderDir(v, root);
+      const env = process.env.WEFT_WGSL_CACHE;
+      cacheDir = opts.cache === false || env === '0' ? undefined
+        : env ? resolve(env) : resolve(root, typeof opts.cache === 'string' ? opts.cache : 'node_modules/.cache/weft-wgsl');
     },
-    buildStart() {
+    async buildStart() {
       sharedStructs.clear();
       sharedDecls.clear();
       manifestMap.clear();
+      memo.clear();
       buildFailed = false;
       if (opts.types === false) return;
-      for (const f of walk(root)) {
-        try { declare(f, compile(f)); } catch { /* reported when imported */ }
+      if (cacheDir) pruneCache(cacheDir);
+      const files = [...walk(root)];
+      const done = await compileAll(files, compileOpts());
+      for (const f of files) {
+        const s = done.get(f);
+        if (!s) continue;
+        if (isBuild) memo.set(resolve(f), s);
+        try { declare(f, s); } catch { /* reported when imported */ }
       }
     },
     resolveId(id) {

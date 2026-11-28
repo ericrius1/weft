@@ -233,6 +233,13 @@ the kit's.
   works. `weft({ lean: false })` sends the whole text. In production builds, repeated reflected `StructLayout`s and
   repeated top-level WGSL declarations are hoisted into shared virtual modules (`virtual:weft-s/*`, `virtual:weft-d/*`)
   so the bundle ships each shared declaration once while keeping `shader.code` byte-identical.
+- **Shader compiles are cached and parallel.** The plugin's start compiles every `.wgsl` under the root across worker
+  threads (`WEFT_WGSL_WORKERS`: how many, `0` for none), and a build keeps each result for the shader's load (one
+  compile a shader a build). The slow half (the parse, reflection, lean code) is kept on disk keyed by the expanded
+  source and the compiler's own code, in `node_modules/.cache/weft-wgsl` (`weft({ cache: '<dir>' | false })`, or the
+  environment's `WEFT_WGSL_CACHE`: a directory, `0` for none): an unchanged shader isn't parsed again. In CI or Docker,
+  point `WEFT_WGSL_CACHE` at a kept directory (`actions/cache`, a BuildKit cache mount). On 406 shaders: one pass
+  45.8 s before, 27 s cold in one thread, 2.1 s warm; a whole app build 141 s → 70 s cold, 45 s warm.
 - **Grow a uniform struct at its end.** A field added after the last one leaves every earlier field's offset where it
   was (WGSL lays a struct out front to back), and leaves the lean code of every shader that doesn't read the new
   field exactly as it was (the struct is cut after the last field a shader reads), so nothing recompiles but the

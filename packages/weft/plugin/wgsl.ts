@@ -580,7 +580,7 @@ export function declaration(s: CompiledShader, weftImport: string, opts: Declara
   const body: string[] = [];
   const sharedByFile = new Map<string, string[]>();
   const canShare = (srcAbs: string | undefined): srcAbs is string => {
-    if (!opts.sharedTypes || !opts.file || !srcAbs || srcAbs === opts.file) return false;
+    if (!opts.sharedTypes || !opts.file || !srcAbs || resolve(srcAbs) === resolve(opts.file)) return false;
     const norm = srcAbs.split(sep).join('/');
     if (norm.includes('/node_modules/')) return false;
     if (opts.root) {
