@@ -79,6 +79,9 @@ export interface CompileOptions {
      *  micro-bias (`override WEFT_INST_BIAS: f32 = 0.0;`), enabled by `passes.ts` only for static non-indirect instanced
      *  opaque draws (constant-folded away when 0.0). Default true */
     autoInstanceBias?: boolean;
+    /** a directory for the compile's slow half (reflection and lean code), keyed by a hash of the expanded source and
+     *  of this compiler itself: an unchanged shader is read back, not parsed again. Omitted: no cache */
+    cache?: string;
 }
 export declare class WgslError extends Error {
 }

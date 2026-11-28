@@ -13,9 +13,10 @@
 //    `// @color`. The debug overlay builds sliders from them.
 // 4. A `.d.wgsl.ts` declaration is generated next to the shader, so `import s from './x.wgsl'` gives typed struct
 //    fields and binding names (TS `allowArbitraryExtensions`).
-import { readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { dirname, resolve, relative, sep } from 'node:path';
+import { dirname, resolve, relative, sep, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { WgslReflect, WgslParser, TokenTypes } from 'wgsl_reflect/wgsl_reflect.module.js';
 import { leanWgsl, stripComments } from './lean.js';
 export class WgslError extends Error {
@@ -246,8 +247,10 @@ function entryNames(ast, entry) {
     return names;
 }
 export function reflectWgsl(code) {
-    const r = new WgslReflect(code);
+    // (parsed once, the reflection built from the same tree: the parse is most of a shader's compile)
     const ast = new WgslParser().parse(code);
+    const r = new WgslReflect();
+    r.updateAST(ast);
     const ann = annotations(code);
     const structs = {};
     for (const s of r.structs) {
@@ -556,9 +559,52 @@ export function injectInstanceBias(code) {
         + wrappers.join('\n') + '\n';
     return out;
 }
+// (what a cached compile depends on besides its source: this compiler's own code and its parser's, so a changed weft
+// never reads back an old reflection)
+let compilerHash;
+function compilerKey() {
+    if (compilerHash !== undefined)
+        return compilerHash;
+    const h = createHash('sha1');
+    try {
+        const here = fileURLToPath(import.meta.url);
+        h.update(readFileSync(here)).update(readFileSync(join(dirname(here), 'lean.js')));
+        h.update(readFileSync(fileURLToPath(new URL('./package.json', import.meta.resolve('wgsl_reflect/wgsl_reflect.module.js')))));
+        compilerHash = h.digest('hex').slice(0, 16);
+    }
+    catch {
+        compilerHash = '';
+    }
+    return compilerHash;
+}
+function cacheRead(dir, key) {
+    try {
+        return JSON.parse(readFileSync(join(dir, key + '.json'), 'utf8'));
+    }
+    catch {
+        return undefined;
+    }
+}
+function cacheWrite(dir, key, v) {
+    // (written beside and renamed into place: several workers, or builds, may write the same key at once)
+    try {
+        mkdirSync(dir, { recursive: true });
+        const tmp = join(dir, `${key}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
+        writeFileSync(tmp, JSON.stringify(v));
+        renameSync(tmp, join(dir, key + '.json'));
+    }
+    catch { /* a cache that can't be written is only slower */ }
+}
 export function compileWgsl(file, opts) {
     const pre = preprocess(file, opts);
     const srcCode = opts.autoInstanceBias === false ? pre.code : injectInstanceBias(pre.code);
+    const id = relative(opts.root, file).split(sep).join('/');
+    const label = id.split('/').pop().replace(/\.wgsl$/, '');
+    const ck = opts.cache ? compilerKey() : '';
+    const key = ck ? createHash('sha1').update(ck).update(opts.lean === false ? '|full|' : '|lean|').update(srcCode).update('|').update(pre.runs.join(',')).digest('hex') : '';
+    const hit = key ? cacheRead(opts.cache, key) : undefined;
+    if (hit)
+        return { id, label, code: hit.code, files: pre.files, runs: hit.runs, includes: pre.includes, structFiles: pre.structFiles, reflect: hit.reflect };
     let reflect;
     try {
         reflect = reflectWgsl(srcCode);
@@ -570,10 +616,10 @@ export function compileWgsl(file, opts) {
         const where = lm ? mapLine(pre.runs, pre.files, Number(lm[1])) : null;
         throw new WgslError(`${where ? `${where.file}:${where.line}: ` : ''}WGSL parse error: ${msg}`);
     }
-    const id = relative(opts.root, file).split(sep).join('/');
-    const label = id.split('/').pop().replace(/\.wgsl$/, '');
     // (reflected whole, for the struct layouts and their tweak comments; the browser gets the lean code: lean.ts)
     const lean = opts.lean === false ? { code: srcCode, runs: pre.runs } : leanWgsl(srcCode, pre.runs);
+    if (key)
+        cacheWrite(opts.cache, key, { reflect, code: lean.code, runs: lean.runs });
     return { id, label, code: lean.code, files: pre.files, runs: lean.runs, includes: pre.includes, structFiles: pre.structFiles, reflect };
 }
 function tsType(t, structs, f) {
@@ -607,7 +653,7 @@ export function declaration(s, weftImport, opts = {}) {
     const body = [];
     const sharedByFile = new Map();
     const canShare = (srcAbs) => {
-        if (!opts.sharedTypes || !opts.file || !srcAbs || srcAbs === opts.file)
+        if (!opts.sharedTypes || !opts.file || !srcAbs || resolve(srcAbs) === resolve(opts.file))
             return false;
         const norm = srcAbs.split(sep).join('/');
         if (norm.includes('/node_modules/'))

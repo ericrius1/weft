@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.25
+
+Faster shader builds (Vite plugin); output byte-identical.
+
+- **One parse a shader** (`plugin/wgsl.ts` `reflectWgsl`): `WgslReflect` is built from the tree the plugin parses for its own
+  entry walk, not from a second parse (406 shaders: 45.8 s → 27 s).
+- **Compile cache** (`CompileOptions.cache`, `WeftOptions.cache`, `WEFT_WGSL_CACHE`): reflection and lean code kept on disk,
+  keyed by the expanded source and the compiler's own code, default `node_modules/.cache/weft-wgsl`, the oldest half
+  dropped past 3000 entries. Warm: 2.1 s for 406 shaders.
+- **One compile a shader a build, across workers** (`plugin/vite.ts` `compileAll`, `plugin/wgsl-worker.ts`): the start's
+  pass runs on worker threads (`WEFT_WGSL_WORKERS`) and a build keeps its results for the loads, which compiled
+  everything a second time. A World build: 141 s → 70 s cold, 45 s warm.
+- Generated declarations compare a struct's file with the shader's own by resolved path (a Windows path written two
+  ways made a shader import its own structs from itself).
+
 ## 0.2.24
 
 WGSL identifier compliance fix for opaque MRT `@location(2)` zero opt-out wrappers (`src/mrt-optout.ts`).

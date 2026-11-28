@@ -1,5 +1,5 @@
 import type { Plugin } from 'vite';
-import { manifestEntry, buildShaderManifest, type ShaderManifest, type ShaderManifestEntry } from './wgsl.js';
+import { manifestEntry, buildShaderManifest, type CompiledShader, type CompileOptions, type ShaderManifest, type ShaderManifestEntry } from './wgsl.js';
 export { buildShaderManifest, manifestEntry, type ShaderManifest, type ShaderManifestEntry };
 export interface WeftOptions {
     /** prefix → a directory, or a package whose shaders `#include "prefix/…"` reaches (e.g. { loom: '@ericrius1/loom' }) */
@@ -21,7 +21,14 @@ export interface WeftOptions {
     /** write a portable ShaderManifest JSON (`version: 1`, expanded WGSL + reflection + line map) on build:
      *  a path resolved from Vite `root` (e.g. `'../crates/world-native/shaders.manifest.json'`), or `false` (default) */
     manifest?: string | false;
+    /** where compiled shaders are kept between runs, keyed by their expanded source (an unchanged shader isn't parsed
+     *  again): a directory resolved from Vite `root`, or `false` for none. Default `node_modules/.cache/weft-wgsl`.
+     *  The environment's `WEFT_WGSL_CACHE` overrides it (a directory, or `0` for none) */
+    cache?: string | false;
 }
+/** compile every file, across worker threads when there are enough to share (WEFT_WGSL_WORKERS: how many; 0 for
+ *  none): the results by file, a file that doesn't compile left out */
+export declare function compileAll(files: string[], o: CompileOptions): Promise<Map<string, CompiledShader>>;
 export declare const PACKAGE = "@ericrius1/weft";
 /** this package's own shader library (dist/plugin/vite.js → shaders/) */
 export declare const weftShaders: string;
