@@ -1,6 +1,6 @@
 {
   "name": "@ericrius1/weft",
-  "version": "0.2.25",
+  "version": "0.2.26",
   "description": "A thin WebGPU kit: a frame is an explicit, ordered list of passes over named resources, and WGSL is the single definition of the data. With a Vite plugin for typed, hot-reloading .wgsl imports.",
   "type": "module",
   "license": "MIT",
@@ -78,5 +78,5 @@
       "optional": true
     }
   },
-  "gitHead": "75f98094eb2ef0b768f539feb3d09f2984e0f83d"
+  "gitHead": "b1662865db57d8afdc62367a2e8504451d8b498a"
 }

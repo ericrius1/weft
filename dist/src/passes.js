@@ -522,8 +522,8 @@ function isMirroredView(v) {
         return false;
     return m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0;
 }
-const VIEWPORT_BASE_MAX_D = 1 - 1e-5;
-const VIEWPORT_SLOT_STEP = 1.2e-6;
+const VIEWPORT_BASE_MAX_D = 1 - 4e-5;
+const VIEWPORT_SLOT_STEP = 4e-6;
 const gpuBuf = (b) => { const v = deref(b); return v instanceof StorageBuffer ? v.gpu : v; };
 export class Draw {
     kit;
@@ -733,28 +733,28 @@ export class Draw {
                         const s = shaderBiasSlot(this.kit, slotKey);
                         const layerBase = layer === 0 ? 500 : layer === 1 ? 1800 : layer === 2 ? 4400 : 9600 + (layer - 3) * 4000;
                         if (cullOverride === 'front') {
-                            depthBias = layer === 0 ? s : Math.max(1, layerBase - 400 + s);
-                            depthBiasSlopeScale = layer === 0 ? s * 0.006 : Math.max(0.01, layer * 1.2 + s * 0.006);
-                            depthBiasClamp = Math.min(5e-3, layer >= 1 ? 6e-4 + layer * 1e-3 : 3e-4);
+                            depthBias = layer === 0 ? s * 8 : Math.max(1, layerBase - 400 + s * 8);
+                            depthBiasSlopeScale = layer === 0 ? s * 0.012 : Math.max(0.01, layer * 1.80 + s * 0.012);
+                            depthBiasClamp = Math.min(5e-3, layer >= 1 ? 8e-4 + layer * 1e-3 : 4e-4);
                         }
                         else {
-                            depthBias = layerBase + s * 4;
-                            depthBiasSlopeScale = 0.60 + layer * 1.2 + s * 0.025;
-                            depthBiasClamp = Math.min(5e-3, 1.2e-3 + layer * 1.2e-3);
+                            depthBias = layerBase + s * 28;
+                            depthBiasSlopeScale = 0.60 + layer * 1.80 + s * 0.035;
+                            depthBiasClamp = Math.min(5e-3, 1.5e-3 + layer * 1.2e-3);
                         }
                     }
                 }
                 else if (canAutoBias) {
                     const s = shaderBiasSlot(this.kit, slotKey);
                     if (cullOverride === 'front') {
-                        depthBias = s;
-                        depthBiasSlopeScale = s * 0.006;
-                        depthBiasClamp = 3e-4;
+                        depthBias = s * 8;
+                        depthBiasSlopeScale = s * 0.012;
+                        depthBiasClamp = 4e-4;
                     }
                     else {
-                        depthBias = 500 + s * 4;
-                        depthBiasSlopeScale = 0.60 + s * 0.025;
-                        depthBiasClamp = 1.2e-3;
+                        depthBias = 500 + s * 28;
+                        depthBiasSlopeScale = 0.60 + s * 0.035;
+                        depthBiasClamp = 1.5e-3;
                     }
                 }
             }
@@ -1053,27 +1053,37 @@ export class RenderPass {
         return this.draw(shader, { vertex: 'vs_fullscreen', cull: 'none', count: 3, depthWrite: false, depthCompare: 'always', ...opts });
     }
     replayChecked = null;
-    // (another pass's draws, bundles opened up, bound with this pass's view and shared values)
-    encodeReplay(pe, src) {
+    _replayDraws = [];
+    // (collect another pass's draws into scratch `_replayDraws`, bundles opened up, filtered by `replayFilter`)
+    collectReplay(src) {
         if (this.replayChecked !== src) {
             const a = this.formats(), b = src.formats();
             if (a.samples !== b.samples || a.depth !== b.depth || a.colors.join() !== b.colors.join()) {
                 this.kit.warnOnce(`replay:${this.label}`, `${this.label}: replays ${src.label}, whose targets differ (${b.colors.join()}/${b.depth ?? '-'}×${b.samples} vs ${a.colors.join()}/${a.depth ?? '-'}×${a.samples}): nothing drawn`);
-                return;
+                return false;
             }
             this.replayChecked = src;
         }
-        const view = this.opts.view ?? this.kit.mainView, shared = this.opts.shared, keep = this.opts.replayFilter;
-        for (const d of src.draws) {
+        const out = this._replayDraws;
+        out.length = 0;
+        const keep = this.opts.replayFilter;
+        const sd = src.draws;
+        for (let i = 0, sn = sd.length; i < sn; i++) {
+            const d = sd[i];
             if (d instanceof Draw) {
                 if (!keep || keep(d))
-                    d.encodeInto(pe, view, shared);
+                    out.push(d);
             }
-            else if (on(d.enabled))
-                for (const x of d.draws)
+            else if (on(d.enabled)) {
+                const bd = d.draws;
+                for (let j = 0, bn = bd.length; j < bn; j++) {
+                    const x = bd[j];
                     if (!keep || keep(x))
-                        x.encodeInto(pe, view, shared);
+                        out.push(x);
+                }
+            }
         }
+        return true;
     }
     targetFormat(t) {
         if (t === 'screen')
@@ -1292,19 +1302,20 @@ export class RenderPass {
         const hasVpApi = typeof pe.setViewport === 'function';
         const hasVpRect = hasVpApi && this.resolveViewportRect();
         const vp = this._vpRect;
-        // Detect same-pipeline opaque multi-draw collisions in color+writable-depth passes (zero extra pipelines):
-        // colliding draws step viewport maxDepth upward from VIEWPORT_BASE_MAX_D (0.9998) toward 1.0 in painter's order,
-        // staying strictly ahead of terrain/base (0.9998) while keeping z=0 sky exact. Downstream readOnly/load passes on
-        // the same depth texture automatically inherit depthTex._baseMaxDepth so their depth tests match cleanly.
+        // Detect same-pipeline opaque multi-draw collisions in color+writable-depth passes (including replay passes, zero
+        // extra pipelines): clearing passes reserve VIEWPORT_BASE_MAX_D headroom on `depthTex._baseMaxDepth` so both this
+        // pass and any downstream `clear: false` / `replay` / `readOnly` pass share one exact depth range while colliding
+        // same-pipeline draws step maxDepth upward toward 1.0 in painter's order (keeping z=0 sky exact).
+        const replayOk = o.replay ? this.collectReplay(o.replay) : false;
+        const list = o.replay ? (replayOk ? this._replayDraws : []) : this.draws;
         let tiering = false;
         let baseMaxD = 1;
-        const draws = this.draws;
-        if (o.depth && !o.replay && o.autoDepthBias !== false && hasVpRect) {
+        if (o.depth && o.autoDepthBias !== false && hasVpRect) {
             if (!o.depth.readOnly && n > 0) {
                 const pc = this._pipeCount;
                 pc.clear();
-                for (let i = 0, dn = draws.length; i < dn; i++) {
-                    const item = draws[i];
+                for (let i = 0, dn = list.length; i < dn; i++) {
+                    const item = list[i];
                     if (!(item instanceof Draw) || !item.viewportTierEligible || !on(item.enabled))
                         continue;
                     const p = item.pipe._pipe;
@@ -1315,16 +1326,13 @@ export class RenderPass {
                     if (c > 1)
                         tiering = true;
                 }
-                if (tiering) {
-                    baseMaxD = o.depth.clear === false ? (depthTex?._baseMaxDepth ?? VIEWPORT_BASE_MAX_D) : VIEWPORT_BASE_MAX_D;
-                    if (depthTex && o.depth.clear !== false)
+                if (o.depth.clear !== false) {
+                    baseMaxD = VIEWPORT_BASE_MAX_D;
+                    if (depthTex)
                         depthTex._baseMaxDepth = baseMaxD;
                 }
                 else if (depthTex) {
-                    if (o.depth.clear !== false)
-                        depthTex._baseMaxDepth = 1;
-                    else
-                        baseMaxD = depthTex._baseMaxDepth;
+                    baseMaxD = depthTex._baseMaxDepth;
                 }
             }
             else if (depthTex && depthTex._baseMaxDepth < 1) {
@@ -1341,18 +1349,24 @@ export class RenderPass {
         else if (hasVpRect && baseMaxD < 1) {
             pe.setViewport(vp[0], vp[1], vp[2], vp[3], 0, baseMaxD);
         }
-        if (o.replay)
-            this.encodeReplay(pe, o.replay);
-        else if (!tiering) {
-            for (let i = 0, dn = draws.length; i < dn; i++)
-                draws[i].encode(pe);
+        const rView = o.replay ? (o.view ?? this.kit.mainView) : undefined;
+        const rShared = o.replay ? o.shared : undefined;
+        if (!tiering) {
+            if (o.replay) {
+                for (let i = 0, dn = list.length; i < dn; i++)
+                    list[i].encodeInto(pe, rView, rShared);
+            }
+            else {
+                for (let i = 0, dn = list.length; i < dn; i++)
+                    list[i].encode(pe);
+            }
         }
         else {
             const pc = this._pipeCount, ps = this._pipeSeen;
             ps.clear();
             let curMaxD = baseMaxD;
-            for (let i = 0, dn = draws.length; i < dn; i++) {
-                const item = draws[i];
+            for (let i = 0, dn = list.length; i < dn; i++) {
+                const item = list[i];
                 let wantMaxD = baseMaxD;
                 if (item instanceof Draw && item.viewportTierEligible) {
                     const p = item.pipe._pipe;
@@ -1369,9 +1383,14 @@ export class RenderPass {
                     pe.setViewport(vp[0], vp[1], vp[2], vp[3], 0, wantMaxD);
                     curMaxD = wantMaxD;
                 }
-                item.encode(pe);
+                if (o.replay)
+                    item.encodeInto(pe, rView, rShared);
+                else
+                    item.encode(pe);
             }
         }
+        if (o.replay)
+            this._replayDraws.length = 0;
         pe.end();
     }
 }

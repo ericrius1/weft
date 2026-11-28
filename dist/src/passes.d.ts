@@ -446,7 +446,8 @@ export declare class RenderPass implements RunItem {
     /** a fullscreen triangle (the shader includes weft/fullscreen and has a fragment entry) */
     fullscreen<S extends Shader>(shader: S, opts?: DrawOptions<S>): Draw<S>;
     private replayChecked;
-    private encodeReplay;
+    private _replayDraws;
+    private collectReplay;
     private targetFormat;
     formats(): {
         colors: GPUTextureFormat[];

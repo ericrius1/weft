@@ -218,14 +218,18 @@ function sweepCandidates(positions, indices, stride, offset, tol, minArea, cache
         }
     }
 }
-function findPairsInternal(positions, indices, stride, offset, tol, minArea, cache) {
+function findPairsInternal(positions, indices, stride, offset, tol, minArea, cache, wantGroups = false) {
     const { triCount, nx, ny, nz, cx, cy, cz, valid, ax, ox, oy, oz } = cache;
     if (triCount < 2)
-        return [];
+        return { pairs: [] };
     // Bucket triangles by quantized canonical normal (~0.9 deg cells; 26-neighbor checked) -> plane offset (mesh-centered)
     const N_SCALE = 64;
     const invTol = 1 / Math.max(tol, 1e-6);
     const normGroups = new Map();
+    const triKnx = wantGroups ? new Int16Array(triCount) : undefined;
+    const triKny = wantGroups ? new Int16Array(triCount) : undefined;
+    const triKnz = wantGroups ? new Int16Array(triCount) : undefined;
+    const triKd = wantGroups ? new Int32Array(triCount) : undefined;
     for (let t = 0; t < triCount; t++) {
         if (!valid[t])
             continue;
@@ -245,6 +249,12 @@ function findPairsInternal(positions, indices, stride, offset, tol, minArea, cac
         if (!list)
             ng.planes.set(kd, (list = []));
         list.push(t);
+        if (wantGroups) {
+            triKnx[t] = knx;
+            triKny[t] = kny;
+            triKnz[t] = knz;
+            triKd[t] = kd;
+        }
     }
     const pairs = [];
     const seen = new Set();
@@ -271,7 +281,7 @@ function findPairsInternal(positions, indices, stride, offset, tol, minArea, cac
             }
         }
     }
-    return pairs;
+    return wantGroups ? { pairs, normGroups, triKnx, triKny, triKnz, triKd } : { pairs };
 }
 /** Find all overlapping coplanar triangle pairs in a triangle mesh. */
 export function findCoplanar(positions, indices, opts = {}) {
@@ -285,7 +295,7 @@ export function findCoplanar(positions, indices, opts = {}) {
     if (triCount < 2)
         return [];
     const cache = buildTriCache(positions, indices, stride, offset, triCount);
-    return findPairsInternal(positions, indices, stride, offset, tol, minArea, cache);
+    return findPairsInternal(positions, indices, stride, offset, tol, minArea, cache).pairs;
 }
 function posKey(x, y, z) {
     return `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`;
@@ -320,10 +330,44 @@ export function separateCoplanar(positions, indices, opts = {}) {
     if (triCount < 2 || eps <= 0)
         return zero;
     const cache = buildTriCache(positions, indices, stride, offset, triCount);
-    const pairs = findPairsInternal(positions, indices, stride, offset, tol, minArea, cache);
+    const found = findPairsInternal(positions, indices, stride, offset, tol, minArea, cache, true);
+    const pairs = found.pairs;
     if (!pairs.length)
         return zero;
     const { nx, ny, nz, area, cx, cy, cz, valid } = cache;
+    // Mark only triangles on planes (and 26-normal x +-1-plane neighbors) that contain at least one overlapping pair,
+    // skipping half-edge string allocation for the majority of clean planes in large meshes.
+    const candMask = new Uint8Array(triCount);
+    const markedBuckets = new Set();
+    const normGroups = found.normGroups;
+    const triKnx = found.triKnx, triKny = found.triKny, triKnz = found.triKnz, triKd = found.triKd;
+    const markPlane = (t) => {
+        const bx = triKnx[t], by = triKny[t], bz = triKnz[t], bd = triKd[t];
+        const seedKey = `${bx},${by},${bz}:${bd}`;
+        if (markedBuckets.has(seedKey))
+            return;
+        markedBuckets.add(seedKey);
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+                for (let dz = -1; dz <= 1; dz++) {
+                    const ng = normGroups.get(`${bx + dx},${by + dy},${bz + dz}`);
+                    if (!ng)
+                        continue;
+                    for (let dd = -1; dd <= 1; dd++) {
+                        const list = ng.planes.get(bd + dd);
+                        if (!list)
+                            continue;
+                        for (let k = 0; k < list.length; k++)
+                            candMask[list[k]] = 1;
+                    }
+                }
+            }
+        }
+    };
+    for (let i = 0; i < pairs.length; i++) {
+        markPlane(pairs[i].t1);
+        markPlane(pairs[i].t2);
+    }
     // Build same-facing overlap conflict map so grow() NEVER merges two overlapping triangles into the same patch
     const sameOverlap = new Map();
     const addConflict = (a, b) => {
@@ -345,7 +389,7 @@ export function separateCoplanar(positions, indices, opts = {}) {
     const halfEdges = new Map();
     const triKeys = new Array(triCount * 3);
     for (let t = 0; t < triCount; t++) {
-        if (!valid[t])
+        if (!candMask[t] || !valid[t])
             continue;
         for (let j = 0; j < 3; j++) {
             const vi = indices ? indices[t * 3 + j] : t * 3 + j;
