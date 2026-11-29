@@ -487,8 +487,9 @@ export interface ColorAttachment {
   resolve?: Target;
   store?: boolean;
   /** this attachment is the TAAU's reactive mask (TaauOptions.reactive: r8unorm, or a multisampled stand-in resolved
-   *  into it, as the colour is): the draws given `reactive` write their coverage over it, at whatever location it has
-   *  in this pass; no other draw writes it. One a pass */
+   *  into it, as the colour is). It must be the pass's last colour attachment, and it isn't counted in
+   *  `pass.formats().colors` (given there as `reactive`), so a draw that picks its shader by the number of colour
+   *  targets picks as it did without. Only the draws given `reactive` write it, at whatever location it has */
   reactive?: boolean;
 }
 export interface DepthAttachment { target: Texture | TexView | Ref; clear?: number | false; store?: boolean; readOnly?: boolean }
@@ -778,7 +779,7 @@ export class Draw<S extends Shader = Shader> {
 
   private descriptor(cullOverride?: 'back' | 'front'): GPURenderPipelineDescriptor {
     const o = this.opts, module = NO_MODULE;
-    const f = this.pass.formats();
+    const f = this.pass.targetFormats();
     const fsEntry = this.fs ? this.effShader.reflect.entries.find((e) => e.name === this.fs) : undefined;
     const locs = fsEntry?.targetLocations;
     const outs = fsEntry?.targets ?? 1;
@@ -1124,7 +1125,7 @@ export class RenderPass implements RunItem {
   // (collect another pass's draws into scratch `_replayDraws`, bundles opened up, filtered by `replayFilter`)
   private collectReplay(src: RenderPass): boolean {
     if (this.replayChecked !== src) {
-      const a = this.formats(), b = src.formats();
+      const a = this.targetFormats(), b = src.targetFormats();
       if (a.samples !== b.samples || a.depth !== b.depth || a.colors.join() !== b.colors.join()) {
         this.kit.warnOnce(`replay:${this.label}`, `${this.label}: replays ${src.label}, whose targets differ (${b.colors.join()}/${b.depth ?? '-'}×${b.samples} vs ${a.colors.join()}/${a.depth ?? '-'}×${a.samples}): nothing drawn`);
         return false;
@@ -1156,15 +1157,23 @@ export class RenderPass implements RunItem {
     if (v instanceof TexView) return { format: v.texture.format, samples: v.texture.samples };
     throw new BindError(`${this.label}: attachment must be a Texture, a TexView or 'screen' (got ${String(v)})`);
   }
-  /** the index of the colour attachment that's the reactive mask (ColorAttachment.reactive), or -1 */
+  /** the index of the colour attachment that's the reactive mask (ColorAttachment.reactive: always the last), or -1 */
   reactiveSlot() {
-    const c = this.opts.color;
-    if (!c) return -1;
-    for (let i = 0; i < c.length; i++) if (c[i].reactive) return i;
-    return -1;
+    const c = this.opts.color, n = c ? c.length : 0;
+    return n && c![n - 1].reactive ? n - 1 : -1;
   }
+  /** the pass's targets as its draws see them: `colors` the colour targets they write themselves — the reactive mask
+   *  (ColorAttachment.reactive, the last attachment) left out, so code that picks a shader by how many colour targets
+   *  a pass has is told what it was before the mask, which is given as `reactive` */
   formats() {
-    const colors = (this.opts.color ?? []).map((c) => this.targetFormat(c.target));
+    const f = this.targetFormats(), r = this.reactiveSlot() >= 0;
+    return { colors: r ? f.colors.slice(0, -1) : f.colors, reactive: r ? f.colors[f.colors.length - 1] : undefined, depth: f.depth, depthReadOnly: f.depthReadOnly, samples: f.samples };
+  }
+  /** every attachment's format in order, the reactive mask's too (what a pipeline and a bundle are made for) */
+  targetFormats() {
+    const cs = this.opts.color ?? [];
+    for (let i = 0; i < cs.length - 1; i++) if (cs[i].reactive) this.kit.warnOnce(`reactive-last:${this.label}`, `${this.label}: the reactive attachment must be the last colour attachment (it's at ${i} of ${cs.length}): it's drawn as a plain one`);
+    const colors = cs.map((c) => this.targetFormat(c.target));
     const d = this.opts.depth ? this.targetFormat(this.opts.depth.target) : null;
     return { colors: colors.map((c) => c.format), depth: d?.format, depthReadOnly: !!this.opts.depth?.readOnly, samples: colors[0]?.samples ?? d?.samples ?? 1 };
   }

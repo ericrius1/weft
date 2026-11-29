@@ -467,6 +467,9 @@ test('a reactive draw writes its coverage at the pass\'s reactive attachment, wh
     color: [{ target: tex('hdr') }, { target: tex('motion') }, { target: tex('mask', 'r8unorm'), reactive: true }],
     depth: { target: depth, clear: 0 },
   });
+  assert.deepEqual(pass.formats().colors, ['rgba16float', 'rgba16float']);
+  assert.equal(pass.formats().reactive, 'r8unorm');
+  assert.equal(pass.reactiveSlot(), 2);
   pass.draw(sh, { label: 'spray', blend: 'add', depthWrite: false, reactive: 1 });
   pass.draw(sh, { label: 'glass', blend: 'premultiplied', depthWrite: false });
   pass.draw(sh, { label: 'rock' });
