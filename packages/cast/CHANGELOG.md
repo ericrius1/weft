@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.7
+
+Against 0.7.6. `solveBody` carries its warm start through a ride's turn, not only its move. Zero public API changes.
+
+- **Warm start turned with the goal (`body/solve.ts`)**: `BodyState` keeps the goal's `yaw`; each frame the trunk's offset from `at`, the knees' poles and an `ease`'s velocity are turned about the vertical by the goal's change of yaw before the solve. A body on a turning ride (a hang glider, a bike in a bend) stays in the ride's own frame: before, the trunk was left pointing last frame's way and the continuity residual dragged the pelvis sideways ~4 mm a frame for several frames, then snapped back 16–18 mm (at 15 fps in a steady turn). Measured in World on the Sutro hang glider: the pelvis's span in the glider's frame through banked turns 0.028 m → 0.0000 m at 15 fps, and 0 solver iterations a frame once warm.
+
 ## 0.7.6
 
 Against 0.7.5. Major biomechanical locomotion, turn-banking, jump, and braking overhaul in `HeroRig` (`rig.ts`) so high-speed running (5–16 m/s), tight slalom turns, sudden stops, and standing/running jumps read with AAA athletic poise across all characters (`katara`, `aang`, `iroh`) and outfits (robes and pants). Zero public API changes.
