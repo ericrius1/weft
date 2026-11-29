@@ -77,7 +77,7 @@ fn blownStep(@builtin(global_invocation_id) id: vec3u) {
     } else {
       g.pos = vec3f(p.x, s.x + 0.5 + 2.0 * blownRnd(i, 5u), p.y);
       g.vel = wv * (0.7 + 0.3 * blownRnd(i, 6u)) + vec3f(0.0, 0.8 + 1.5 * blownRnd(i, 7u), 0.0);
-      g.size = 5.0 + 9.0 * blownRnd(i, 8u);
+      g.size = 3.5 + 6.5 * blownRnd(i, 8u);
       g.life = 5.0 + 5.0 * blownRnd(i, 9u);
     }
     blownGrains[i] = g;
@@ -136,7 +136,8 @@ struct BlownOut {
   let s = max(g.size, d * pixAng * 0.8);
   var stretch = 1.0;
   if (kind == 0u) { stretch = 1.0 + min(sp * 0.035, 0.25) / s; }
-  else { stretch = 1.0 + min(sp * 0.08, 1.5); }
+  // (dust is drawn out along the wind into streamers, not puffs: a plume's sand leaves the brink as a sheet)
+  else { stretch = 1.0 + min(sp * select(0.3, 0.42, kind == 2u), select(3.5, 5.0, kind == 2u)); }
   let p = g.pos + along * corner.x * s * stretch + across * corner.y * s;
   o.pos = clipAt(p);
   o.uv = corner;
@@ -145,8 +146,8 @@ struct BlownOut {
   let fadeLife = clamp(g.life * 2.0, 0.0, 1.0) * clamp((select(select(10.0, 6.0, kind == 1u), 1.6, kind == 0u) - g.life) * 3.0 + 0.2, 0.0, 1.0);
   var a = 0.0;
   if (kind == 0u) { a = 0.32 * pow(g.size / s, 0.7) * (1.0 - sandStep(25.0, 48.0, d)); }
-  else if (kind == 1u) { a = 0.12 * (1.0 - sandStep(180.0, 250.0, d)); }
-  else { a = 0.09 * (1.0 - sandStep(800.0, 940.0, d)) * sandStep(100.0, 220.0, d); }
+  else if (kind == 1u) { a = 0.09 * (1.0 - sandStep(180.0, 250.0, d)); }
+  else { a = 0.045 * (1.0 - sandStep(800.0, 940.0, d)) * sandStep(100.0, 220.0, d); }
   a *= fadeLife;
   c = blownAir(c, g.pos);
   o.col = vec4f(c * a, a);
@@ -156,5 +157,6 @@ struct BlownOut {
 @fragment fn fsBlown(i: BlownOut) -> @location(0) vec4f {
   let r2 = dot(i.uv, i.uv);
   if (r2 > 1.0) { discard; }
-  return i.col * exp(-r2 * 3.0);
+  // (a soft edge that reaches zero at the rim: no disc's outline)
+  return i.col * exp(-r2 * 2.2) * (1.0 - r2);
 }
