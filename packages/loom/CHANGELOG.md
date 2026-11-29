@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.23
+
+- `sand_blown`: plumes and far veils drawn out along the wind into streamers (up to 4.5x and 6x their size), fainter
+  and softer-edged, so the crests smoke rather than wear a row of glowing puffs.
+
 ## 0.1.22
 
 - `sand/*` and `audio/aeolian` import their siblings with `.js` extensions, so they load in Node too (a host's
