@@ -12,7 +12,7 @@
  */
 import { Ref, type Compute, type Kit, type PingPong, type RunEntry, type StorageBuffer, type Texture, type UniformBuffer } from '@ericrius1/weft';
 import fieldShader from '../shaders/sand_field.wgsl';
-import { MARK_FLOATS, packMark, type Mark, type Store } from './store.js';
+import { MARK_FLOATS, WEAR, packMark, type Mark, type Store } from './store.js';
 
 export interface LevelSpec { n: number; texel: number; sim: boolean; minW: number }
 
@@ -41,6 +41,8 @@ interface Level {
   prev: [number, number];
   run: RunEntry[];
   idle: number;
+  /** the wind's wear when it last stepped (the coarse window fades by what's worn since) */
+  worn: number;
   redraw: boolean;
 }
 
@@ -55,7 +57,7 @@ export class Field {
   /** its computes (to wait on their pipelines) */
   readonly computes: Compute[] = [];
 
-  constructor(kit: Kit, specs: LevelSpec[], private store: Store) {
+  constructor(private kit: Kit, specs: LevelSpec[], private store: Store) {
     this.levels = specs.map((spec, i) => {
       const L = `sand${i}`;
       const make = (j: number | string) => kit.texture({ label: `${L}.${j}`, format: 'r32uint', size: [spec.n, spec.n], usage: ['storage', 'sample'] });
@@ -74,7 +76,7 @@ export class Field {
         this.computes.push(c);
         run.push(c);
       }
-      return { spec, tex, u, marks, queue: [], origin: [0, 0], prev: [NaN, NaN], run, idle: 1e9, redraw: true } as Level;
+      return { spec, tex, u, marks, queue: [], origin: [0, 0], prev: [NaN, NaN], run, idle: 1e9, redraw: true, worn: 0 } as Level;
     });
     this.out = this.levels.map((l) => new Ref(() => (l.spec.sim ? (l.tex as PingPong<Texture>).read.get() as Texture : l.tex as Texture), 'sand.out'));
   }
@@ -128,13 +130,15 @@ export class Field {
         if (busy) this.settle = 4;
         this.settle -= dt;
       }
-      const due = busy || (l.spec.sim ? this.settle > 0 || l.idle > 0.5 : l.idle > 5 && soften > 0.02);
+      const due = busy || (l.spec.sim ? this.settle > 0 || l.idle > 0.5 : l.idle > 5 && store.worn - l.worn > 0.02);
       if (!due) continue;
       const take = l.queue.splice(0, MAX_MARKS);
       for (let i = 0; i < take.length; i++) packMark(take[i], store.left(take[i]), this.buf, i);
       if (take.length) l.marks.write(this.buf.subarray(0, take.length * MARK_FLOATS));
       const prev = Number.isNaN(was[0]) ? [ox - 1e6, oz - 1e6] : was;
-      const step = l.spec.sim ? (took = Math.min(soften, 0.2)) : Math.min(soften, 0.2);
+      // (the near window takes up to 0.08 of the softening a step; the coarse one fades by the wear since it last ran)
+      const step = l.spec.sim ? (took = Math.min(soften, 0.08)) : Math.exp(-(store.worn - l.worn) * WEAR);
+      l.worn = store.worn;
       l.u.set({
         win: [ox, oz, prev[0], prev[1]], grid: [n, texel, take.length, 0],
         sim: [Math.min(l.idle, 2), step, hours, 0],
@@ -150,4 +154,13 @@ export class Field {
   }
 
   passes(): RunEntry[] { return this.list; }
+
+  /** its textures, buffers and computes given back */
+  dispose() {
+    for (const l of this.levels) {
+      if (l.spec.sim) { const pp = l.tex as PingPong<Texture>; this.kit.release(pp.read.get() as Texture, pp.write.get() as Texture); } else this.kit.release(l.tex as Texture);
+      this.kit.release(l.marks);
+    }
+    for (const c of this.computes) c.dispose();
+  }
 }

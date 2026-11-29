@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.24
+
+From Gemini 4 Neon's cross-model review of the sand family:
+
+- **`sand_field` stable in a gale:** the near window's settling is explicit 4-neighbour diffusion, stable only while
+  slump + softening <= 0.25 a step; it was up to 0.4 (rims rang into checkerboards). Now 0.1 + 0.08.
+- **The coarse window wears by the wind, not by how often it's stepped:** it fades by the wear since it last ran
+  (`exp(-dworn)`), so drawing fast no longer erodes distant marks faster.
+- **`loom/sand_read` and `loom/sand_blown` bind in group 3** (was 2: under loom's `Renderer`, group 2 is the host's
+  own), so a host like Earth can include them. `Field.dispose()`, `SandMarks.dispose()`; with no marks kept, the
+  ground's read skips the windows (`SV.now.y = 0`).
+- **`transverseDunes`**: no noise or profile for a wave that's absent (H 0) or under the sampling (`lod` past λ/3),
+  CPU and GPU alike: a far ring or a long shadow step costs a fraction.
+- **`BendField` creep**: from a snapshot of the tile (one cell a step, not a cascade along the sweep), the tile marked
+  changed, no tile made downwind for a trace.
+- **`AeolianSoundscape`**: `AeolianSoundscape.create()` / `.buffers(ac, pause)` make its noise a buffer at a time off
+  the frame's back (it was ~2M samples in the constructor, tens of ms at once); `{ muted }` in place of reading the
+  page's URL; safe to import where there's no `AudioContext`.
+
 ## 0.1.23
 
 - `sand_blown`: plumes and far veils drawn out along the wind into streamers (up to 4.5x and 6x their size), fainter

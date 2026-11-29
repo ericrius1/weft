@@ -85,6 +85,8 @@ export class SandMarks {
     this.sweepIn -= dt;
     if (this.sweepIn <= 0) { this.sweepIn = 2; this.store.sweep(); }
     const [l0, l1, now] = this.views();
+    // (no marks at all: the ground's read skips the windows, parallax and all)
+    if (this.store.count === 0) now[1] = 0;
     this.view.set({ l0, l1, now });
   }
 
@@ -95,4 +97,7 @@ export class SandMarks {
   }
 
   passes(): RunEntry[] { return this.field.passes(); }
+
+  /** the windows given back */
+  dispose() { this.field.dispose(); }
 }

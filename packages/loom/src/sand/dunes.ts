@@ -62,11 +62,12 @@ export function transverseDunes(x: number, z: number, s: DuneSet, supply: number
   const u = x * wx + z * wz, v = -x * wz + z * wx;
   const A = smoothstep(s.ampEdge[0], s.ampEdge[1], vnoise(u / s.ampScale[0] + s.ampSeed[0], v / s.ampScale[1] + s.ampSeed[1]));
   const H = s.height * A * supply;
+  const fade = 1 - smoothstep(s.lam / 8, s.lam / 3, lod);
+  if (fade <= 0 || H <= 1e-4) return [0.5 * H, 0];
   let warp = s.warp1[0] * gnoise(v / s.warp1[1] + s.warpSeed1[0], u / s.warp1[2] + s.warpSeed1[1]);
   if (s.warp2[0] !== 0) warp += s.warp2[0] * gnoise(v / s.warp2[1] + s.warpSeed2[0], u / s.warp2[2] + s.warpSeed2[1]);
   const ph = u / s.lam + warp - s.run * (1 - A);
   const d = duneProfile(fract(ph), H, s.lam, 0.6 + lod);
-  const fade = 1 - smoothstep(s.lam / 8, s.lam / 3, lod);
   return [mix(0.5 * H, d[0], fade), d[1] * fade];
 }
 

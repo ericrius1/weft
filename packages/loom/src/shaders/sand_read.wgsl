@@ -9,9 +9,9 @@
 // each window: xy its first texel's corner (m), z metres a texel, w texels across (0: none); now: x the sand clock (h),
 // y on, z -, w parallax (1)
 struct SandView { l0: vec4f, l1: vec4f, now: vec4f }
-@group(2) @binding(0) var<uniform> SV: SandView;
-@group(2) @binding(1) var sandL0: texture_2d<u32>;
-@group(2) @binding(2) var sandL1: texture_2d<u32>;
+@group(3) @binding(0) var<uniform> SV: SandView;
+@group(3) @binding(1) var sandL0: texture_2d<u32>;
+@group(3) @binding(2) var sandL1: texture_2d<u32>;
 
 fn sandTexel(L: u32, c: vec2i, n: i32) -> vec2f {
   let s = ((c % vec2i(n)) + vec2i(n)) % vec2i(n);
