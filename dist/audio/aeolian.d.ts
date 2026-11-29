@@ -10,6 +10,19 @@ export interface AeolianHearing {
     fwd: V3;
     up: V3;
 }
+/** the soundscape's noise: made once (`AeolianSoundscape.buffers`, a slice at a time) and handed to it */
+export interface AeolianBuffers {
+    white: AudioBuffer;
+    pink: AudioBuffer;
+    brown: AudioBuffer;
+    crackle: AudioBuffer;
+}
+export interface AeolianOptions {
+    /** start silent (an automated test's page) */
+    muted?: boolean;
+    /** its noise, made ahead (`await AeolianSoundscape.buffers(ac)`): without it the constructor makes it on the spot */
+    buffers?: AeolianBuffers;
+}
 export declare class AeolianSoundscape {
     readonly ac: BaseAudioContext;
     private readonly master;
@@ -41,7 +54,11 @@ export declare class AeolianSoundscape {
     };
     /** `given`: an offline context to render it to a file (a test, a preview), the speakers' own by default; `out`
      *  where it plays (the context's destination by default) */
-    constructor(given?: BaseAudioContext, out?: AudioNode);
+    constructor(given?: BaseAudioContext, out?: AudioNode, opts?: AeolianOptions);
+    /** its noise made a buffer at a time with `pause` (a frame's breath) between, so no frame waits on it */
+    static buffers(ac: BaseAudioContext, pause?: () => Promise<void>): Promise<AeolianBuffers>;
+    /** a soundscape on the speakers with its noise made a slice at a time first */
+    static create(opts?: Omit<AeolianOptions, 'buffers'>, pause?: () => Promise<void>): Promise<AeolianSoundscape>;
     private get live();
     resume(): void;
     pause(): void;

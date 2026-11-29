@@ -12,7 +12,7 @@
  */
 import { Ref } from '@ericrius1/weft';
 import fieldShader from '../shaders/sand_field.wgsl';
-import { MARK_FLOATS, packMark } from './store.js';
+import { MARK_FLOATS, WEAR, packMark } from './store.js';
 export const DESKTOP = [
     { n: 2048, texel: 0.02, sim: true, minW: 0 },
     { n: 2048, texel: 0.08, sim: false, minW: 0 },
@@ -26,6 +26,7 @@ const MAX_MARKS = 4096;
 /** a window moves this many texels at a time */
 const SNAP = 16;
 export class Field {
+    kit;
     store;
     levels;
     redrawT = 0;
@@ -37,6 +38,7 @@ export class Field {
     /** its computes (to wait on their pipelines) */
     computes = [];
     constructor(kit, specs, store) {
+        this.kit = kit;
         this.store = store;
         this.levels = specs.map((spec, i) => {
             const L = `sand${i}`;
@@ -57,7 +59,7 @@ export class Field {
                 this.computes.push(c);
                 run.push(c);
             }
-            return { spec, tex, u, marks, queue: [], origin: [0, 0], prev: [NaN, NaN], run, idle: 1e9, redraw: true };
+            return { spec, tex, u, marks, queue: [], origin: [0, 0], prev: [NaN, NaN], run, idle: 1e9, redraw: true, worn: 0 };
         });
         this.out = this.levels.map((l) => new Ref(() => (l.spec.sim ? l.tex.read.get() : l.tex), 'sand.out'));
     }
@@ -125,7 +127,7 @@ export class Field {
                     this.settle = 4;
                 this.settle -= dt;
             }
-            const due = busy || (l.spec.sim ? this.settle > 0 || l.idle > 0.5 : l.idle > 5 && soften > 0.02);
+            const due = busy || (l.spec.sim ? this.settle > 0 || l.idle > 0.5 : l.idle > 5 && store.worn - l.worn > 0.02);
             if (!due)
                 continue;
             const take = l.queue.splice(0, MAX_MARKS);
@@ -134,7 +136,9 @@ export class Field {
             if (take.length)
                 l.marks.write(this.buf.subarray(0, take.length * MARK_FLOATS));
             const prev = Number.isNaN(was[0]) ? [ox - 1e6, oz - 1e6] : was;
-            const step = l.spec.sim ? (took = Math.min(soften, 0.2)) : Math.min(soften, 0.2);
+            // (the near window takes up to 0.08 of the softening a step; the coarse one fades by the wear since it last ran)
+            const step = l.spec.sim ? (took = Math.min(soften, 0.08)) : Math.exp(-(store.worn - l.worn) * WEAR);
+            l.worn = store.worn;
             l.u.set({
                 win: [ox, oz, prev[0], prev[1]], grid: [n, texel, take.length, 0],
                 sim: [Math.min(l.idle, 2), step, hours, 0],
@@ -149,5 +153,19 @@ export class Field {
         return took;
     }
     passes() { return this.list; }
+    /** its textures, buffers and computes given back */
+    dispose() {
+        for (const l of this.levels) {
+            if (l.spec.sim) {
+                const pp = l.tex;
+                this.kit.release(pp.read.get(), pp.write.get());
+            }
+            else
+                this.kit.release(l.tex);
+            this.kit.release(l.marks);
+        }
+        for (const c of this.computes)
+            c.dispose();
+    }
 }
 //# sourceMappingURL=field.js.map

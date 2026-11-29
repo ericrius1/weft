@@ -91,10 +91,20 @@ function crackleBuffer(ac: BaseAudioContext, seconds: number): AudioBuffer {
 
 interface Loop { src: AudioBufferSourceNode; gain: GainNode }
 
+/** the soundscape's noise: made once (`AeolianSoundscape.buffers`, a slice at a time) and handed to it */
+export interface AeolianBuffers { white: AudioBuffer; pink: AudioBuffer; brown: AudioBuffer; crackle: AudioBuffer }
+
+export interface AeolianOptions {
+  /** start silent (an automated test's page) */
+  muted?: boolean;
+  /** its noise, made ahead (`await AeolianSoundscape.buffers(ac)`): without it the constructor makes it on the spot */
+  buffers?: AeolianBuffers;
+}
+
 export class AeolianSoundscape {
   readonly ac: BaseAudioContext;
   private readonly master: GainNode;
-  private readonly bufs: { white: AudioBuffer; pink: AudioBuffer; brown: AudioBuffer; crackle: AudioBuffer };
+  private readonly bufs: AeolianBuffers;
   private readonly body: { lp: BiquadFilterNode; g: GainNode };
   private readonly flow: { bp: BiquadFilterNode; g: GainNode; base: number; ph: number }[] = [];
   private readonly upwind: { panner: PannerNode; g: GainNode; bp: BiquadFilterNode };
@@ -116,10 +126,10 @@ export class AeolianSoundscape {
 
   /** `given`: an offline context to render it to a file (a test, a preview), the speakers' own by default; `out`
    *  where it plays (the context's destination by default) */
-  constructor(given?: BaseAudioContext, out?: AudioNode) {
+  constructor(given?: BaseAudioContext, out?: AudioNode, opts: AeolianOptions = {}) {
     const ac = (this.ac = given ?? new AudioContext({ latencyHint: 'interactive' }));
     if (given) this.running = true;
-    const silent = new URLSearchParams(location.search).get('mute') === '1';
+    const silent = !!opts.muted;
     this.master = ac.createGain();
     this.master.gain.value = silent ? 0 : 1.35;
     const comp = ac.createDynamicsCompressor();
@@ -134,7 +144,7 @@ export class AeolianSoundscape {
     soft.curve = curve;
     soft.oversample = '2x';
     this.master.connect(comp).connect(soft).connect(out ?? ac.destination);
-    this.bufs = { white: noiseBuffer(ac, 6, 'white', 11), pink: noiseBuffer(ac, 7.3, 'pink', 23), brown: noiseBuffer(ac, 8.1, 'brown', 37), crackle: crackleBuffer(ac, 4) };
+    this.bufs = opts.buffers ?? { white: noiseBuffer(ac, 6, 'white', 11), pink: noiseBuffer(ac, 7.3, 'pink', 23), brown: noiseBuffer(ac, 8.1, 'brown', 37), crackle: crackleBuffer(ac, 4) };
     const loop = (buf: AudioBuffer, into: AudioNode, rate = 1): AudioBufferSourceNode => {
       const s = ac.createBufferSource();
       s.buffer = buf;
@@ -250,7 +260,22 @@ export class AeolianSoundscape {
     }
   }
 
-  private get live(): AudioContext | null { return this.ac instanceof AudioContext ? this.ac : null; }
+  /** its noise made a buffer at a time with `pause` (a frame's breath) between, so no frame waits on it */
+  static async buffers(ac: BaseAudioContext, pause: () => Promise<void> = () => new Promise((r) => setTimeout(r, 0))): Promise<AeolianBuffers> {
+    const white = noiseBuffer(ac, 6, 'white', 11); await pause();
+    const pink = noiseBuffer(ac, 7.3, 'pink', 23); await pause();
+    const brown = noiseBuffer(ac, 8.1, 'brown', 37); await pause();
+    const crackle = crackleBuffer(ac, 4); await pause();
+    return { white, pink, brown, crackle };
+  }
+
+  /** a soundscape on the speakers with its noise made a slice at a time first */
+  static async create(opts: Omit<AeolianOptions, 'buffers'> = {}, pause?: () => Promise<void>): Promise<AeolianSoundscape> {
+    const ac = new AudioContext({ latencyHint: 'interactive' });
+    return new AeolianSoundscape(ac, undefined, { ...opts, buffers: await AeolianSoundscape.buffers(ac, pause) });
+  }
+
+  private get live(): AudioContext | null { return typeof AudioContext !== 'undefined' && this.ac instanceof AudioContext ? this.ac : null; }
   resume() {
     const ac = this.live;
     if (ac) void ac.resume().then(() => { this.running = ac.state === 'running'; });
@@ -323,7 +348,7 @@ export class AeolianSoundscape {
     hg.gain.linearRampToValueAtTime(0.12 * k, t + 0.15);
     hg.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
     h.connect(hp).connect(hg).connect(p);
-    h.start(t, Math.random() * 4, 2.4);
+    h.start(t, Math.random() * 3.5, 2.4);
   }
 
   /** sand slid this frame (bend.ts avalanche: m³ and where): the dune sings from there */

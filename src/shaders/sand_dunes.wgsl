@@ -46,11 +46,12 @@ fn transverseDunes(p: vec2f, s: DuneSet, supply: f32, lod: f32) -> vec2f {
   let v = -p.x * s.dir.y + p.y * s.dir.x;
   let A = sandStep(s.ampEdge.x, s.ampEdge.y, sandVnoise(vec2f(u / s.ampScale.x, v / s.ampScale.y) + s.ampSeed));
   let H = s.height * A * supply;
+  let fade = 1.0 - sandStep(s.lam / 8.0, s.lam / 3.0, lod);
+  if (fade <= 0.0 || H <= 1e-4) { return vec2f(0.5 * H, 0.0); }
   var warp = s.warp1.x * sandGnoise(vec2f(v / s.warp1.y, u / s.warp1.z) + s.warpSeed1);
   if (s.warp2.x != 0.0) { warp += s.warp2.x * sandGnoise(vec2f(v / s.warp2.y, u / s.warp2.z) + s.warpSeed2); }
   let ph = u / s.lam + warp - s.run * (1.0 - A);
   let d = duneProfile(fract(ph), H, s.lam, 0.6 + lod);
-  let fade = 1.0 - sandStep(s.lam / 8.0, s.lam / 3.0, lod);
   return vec2f(mix(0.5 * H, d.x, fade), d.y * fade);
 }
 

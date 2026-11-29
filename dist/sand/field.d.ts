@@ -30,9 +30,12 @@ interface Level {
     prev: [number, number];
     run: RunEntry[];
     idle: number;
+    /** the wind's wear when it last stepped (the coarse window fades by what's worn since) */
+    worn: number;
     redraw: boolean;
 }
 export declare class Field {
+    private kit;
     private store;
     readonly levels: Level[];
     private redrawT;
@@ -50,6 +53,8 @@ export declare class Field {
      *  returns how much was); the sand clock (h) */
     update(x: number, z: number, dt: number, soften: number, hours: number): number;
     passes(): RunEntry[];
+    /** its textures, buffers and computes given back */
+    dispose(): void;
 }
 export {};
 //# sourceMappingURL=field.d.ts.map

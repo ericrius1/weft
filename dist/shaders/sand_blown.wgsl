@@ -25,9 +25,9 @@ struct BlownU {
   step: vec4f,     // x dt, y the share of the dead born a frame, z the eddies' clock (s), w -
   eye: vec4f,      // xyz the eye (what they're born round), w -
 }
-@group(2) @binding(0) var<uniform> BU: BlownU;
-@group(2) @binding(1) var<storage, read_write> blownGrains: array<BlownGrain>;
-@group(2) @binding(2) var<storage, read> blownGrainsR: array<BlownGrain>;
+@group(3) @binding(0) var<uniform> BU: BlownU;
+@group(3) @binding(1) var<storage, read_write> blownGrains: array<BlownGrain>;
+@group(3) @binding(2) var<storage, read> blownGrainsR: array<BlownGrain>;
 
 fn blownRnd(i: u32, k: u32) -> f32 { return f32(sandPcg(i * 1664525u + k * 1013904223u + BU.counts.w * 69069u) & 0xffffu) / 65535.0; }
 fn blownKind(i: u32) -> u32 { return select(select(2u, 1u, i < BU.counts.z), 0u, i < BU.counts.y); }

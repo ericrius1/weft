@@ -107,11 +107,11 @@ export class AeolianSoundscape {
     levels = { body: 0, flow: 0, hiss: 0, whistle: 0, boom: 0, far: 0 };
     /** `given`: an offline context to render it to a file (a test, a preview), the speakers' own by default; `out`
      *  where it plays (the context's destination by default) */
-    constructor(given, out) {
+    constructor(given, out, opts = {}) {
         const ac = (this.ac = given ?? new AudioContext({ latencyHint: 'interactive' }));
         if (given)
             this.running = true;
-        const silent = new URLSearchParams(location.search).get('mute') === '1';
+        const silent = !!opts.muted;
         this.master = ac.createGain();
         this.master.gain.value = silent ? 0 : 1.35;
         const comp = ac.createDynamicsCompressor();
@@ -129,7 +129,7 @@ export class AeolianSoundscape {
         soft.curve = curve;
         soft.oversample = '2x';
         this.master.connect(comp).connect(soft).connect(out ?? ac.destination);
-        this.bufs = { white: noiseBuffer(ac, 6, 'white', 11), pink: noiseBuffer(ac, 7.3, 'pink', 23), brown: noiseBuffer(ac, 8.1, 'brown', 37), crackle: crackleBuffer(ac, 4) };
+        this.bufs = opts.buffers ?? { white: noiseBuffer(ac, 6, 'white', 11), pink: noiseBuffer(ac, 7.3, 'pink', 23), brown: noiseBuffer(ac, 8.1, 'brown', 37), crackle: crackleBuffer(ac, 4) };
         const loop = (buf, into, rate = 1) => {
             const s = ac.createBufferSource();
             s.buffer = buf;
@@ -243,7 +243,24 @@ export class AeolianSoundscape {
             this.hands = { bp, g, panner, rumble };
         }
     }
-    get live() { return this.ac instanceof AudioContext ? this.ac : null; }
+    /** its noise made a buffer at a time with `pause` (a frame's breath) between, so no frame waits on it */
+    static async buffers(ac, pause = () => new Promise((r) => setTimeout(r, 0))) {
+        const white = noiseBuffer(ac, 6, 'white', 11);
+        await pause();
+        const pink = noiseBuffer(ac, 7.3, 'pink', 23);
+        await pause();
+        const brown = noiseBuffer(ac, 8.1, 'brown', 37);
+        await pause();
+        const crackle = crackleBuffer(ac, 4);
+        await pause();
+        return { white, pink, brown, crackle };
+    }
+    /** a soundscape on the speakers with its noise made a slice at a time first */
+    static async create(opts = {}, pause) {
+        const ac = new AudioContext({ latencyHint: 'interactive' });
+        return new AeolianSoundscape(ac, undefined, { ...opts, buffers: await AeolianSoundscape.buffers(ac, pause) });
+    }
+    get live() { return typeof AudioContext !== 'undefined' && this.ac instanceof AudioContext ? this.ac : null; }
     resume() {
         const ac = this.live;
         if (ac)
@@ -329,7 +346,7 @@ export class AeolianSoundscape {
         hg.gain.linearRampToValueAtTime(0.12 * k, t + 0.15);
         hg.gain.exponentialRampToValueAtTime(0.0001, t + 2.2);
         h.connect(hp).connect(hg).connect(p);
-        h.start(t, Math.random() * 4, 2.4);
+        h.start(t, Math.random() * 3.5, 2.4);
     }
     /** sand slid this frame (bend.ts avalanche: m³ and where): the dune sings from there */
     avalanche(mass, x, z) {

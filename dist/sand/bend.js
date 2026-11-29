@@ -361,16 +361,33 @@ export class BendField {
                     mx += (ox + lx) * CELL * m;
                     mz += (oz + lz) * CELL * m;
                 }
-                // the wind's creep: loose sand the players moved, carried a little downwind
-                if (creep > 0 && t.h[i] > 0.002 && t.p[i] < 0.3) {
-                    const c = this.cell(ox + lx + wx, oz + lz + wz, true);
-                    const m = t.h[i] * creep * (1 - t.p[i] / 0.3);
+            }
+        }
+        // the wind's creep: loose sand the players moved, carried a little downwind (from a snapshot of the tile, so it
+        // moves one cell a step, not along the whole sweep)
+        if (creep > 0) {
+            const snap = t.h.slice();
+            let moved = false;
+            for (let lz = 0; lz < TILE; lz++)
+                for (let lx = 0; lx < TILE; lx++) {
+                    const i = lz * TILE + lx;
+                    if (snap[i] <= 0.002 || t.p[i] >= 0.3)
+                        continue;
+                    const nx = lx + wx, nz = lz + wz;
+                    const inside = nx >= 0 && nx < TILE && nz >= 0 && nz < TILE;
+                    // (a trace isn't worth a new tile downwind)
+                    const c = this.cell(ox + nx, oz + nz, !inside && snap[i] > 0.01);
+                    if (!c)
+                        continue;
+                    const m = snap[i] * creep * (1 - t.p[i] / 0.3);
                     t.h[i] -= m;
                     c[0].h[c[1]] += m;
+                    moved = true;
                     if (c[0] !== t)
                         this.touch(c[0]);
                 }
-            }
+            if (moved)
+                this.touch(t);
         }
         return { mass: mass * CELL * CELL, x: mass > 0 ? mx / mass : 0, z: mass > 0 ? mz / mass : 0 };
     }

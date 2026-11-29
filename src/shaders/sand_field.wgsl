@@ -173,14 +173,15 @@ fn sim(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_inde
   // settling: a step steeper than the sand holds slumps toward its neighbour, and the wind softens every step a
   // little; each flux the same either way between two texels, so no sand's made or lost
   let hold = S.look.x;
-  let soft = clamp(S.sim.y, 0.0, 0.2);
+  // (explicit 4-neighbour diffusion is stable while slump + soft <= 0.25: kept to 0.1 + 0.08)
+  let soft = clamp(S.sim.y, 0.0, 0.08);
   var flux = 0.0;
   for (var k = 0; k < 4; k++) {
     let o = select(select(vec2i(0, -1), vec2i(0, 1), k == 1), select(vec2i(-1, 0), vec2i(1, 0), k == 2), k >= 2);
     let cn = c + o;
     if (!inWin(cn, S.win.xy, n)) { continue; }
     let dh = loadIn(cn, n).x - v.x;
-    flux += sign(dh) * max(abs(dh) - hold, 0.0) * 0.2 + dh * soft;
+    flux += sign(dh) * max(abs(dh) - hold, 0.0) * 0.1 + dh * soft;
   }
   v.x += flux;
   let p = (vec2f(c) + 0.5) * S.grid.y;
@@ -196,8 +197,8 @@ fn stamp(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_in
   let s = slotOf(c, n);
   var v = vec2f(0.0);
   if (inWin(c, S.win.zw, n)) { v = unpack2x16float(textureLoad(sandRw, s).r); }
-  // (the coarse window isn't simulated: the wind's wear fades it as a whole instead)
-  v.x *= 1.0 - clamp(S.sim.y, 0.0, 0.2) * 0.25;
+  // (the coarse window isn't simulated: the wind's wear since its last step fades it as a whole, S.sim.y the factor left)
+  v.x *= clamp(S.sim.y, 0.0, 1.0);
   let p = (vec2f(c) + 0.5) * S.grid.y;
   v = press(p, v);
   textureStore(sandRw, s, vec4u(pack2x16float(v), 0u, 0u, 0u));

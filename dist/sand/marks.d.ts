@@ -53,5 +53,7 @@ export declare class SandMarks {
      *  the clock (h), on, -, parallax) */
     views(): [number[], number[], number[]];
     passes(): RunEntry[];
+    /** the windows given back */
+    dispose(): void;
 }
 //# sourceMappingURL=marks.d.ts.map

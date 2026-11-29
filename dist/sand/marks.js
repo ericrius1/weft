@@ -69,6 +69,9 @@ export class SandMarks {
             this.store.sweep();
         }
         const [l0, l1, now] = this.views();
+        // (no marks at all: the ground's read skips the windows, parallax and all)
+        if (this.store.count === 0)
+            now[1] = 0;
         this.view.set({ l0, l1, now });
     }
     /** what the ground's shading reads of the windows: [l0, l1, now] (each window: corner m, m a texel, texels; now:
@@ -77,5 +80,7 @@ export class SandMarks {
         return [this.field.view(0), this.field.view(1), [this.hours, 1, 0, this.parallax ? 1 : 0]];
     }
     passes() { return this.field.passes(); }
+    /** the windows given back */
+    dispose() { this.field.dispose(); }
 }
 //# sourceMappingURL=marks.js.map
