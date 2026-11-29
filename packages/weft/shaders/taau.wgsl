@@ -18,7 +18,7 @@ struct Taau {
   o: vec4f,           // x 1: motion from taauVel (screen uv now − then, at the render size) in place of the camera's alone;
                       // y exposure; z 1 orthographic; w the depth mismatch that drops the history (relative; 0 never)
   m: vec4f,           // (taaumotion.wgsl's entries) x how near a motion texel's distance must be the depth's to be the visible
-                      // surface's (relative)
+                      // surface's (relative); (taaureactive.wgsl's) y the reactive mask's gain, z the most of this frame it lets in
   iw: vec4f,          // (taaumotion.wgsl's entries) the jittered projection's inverse, its w row: a texel's view distance is
                       // 1 / dot(iw, ndc) (perspective)
 }
@@ -88,7 +88,7 @@ fn taauCorner(p: vec2i, outDim: vec2i, inDim: vec2i) -> vec2i {
   let ic = taauCorner(p, outDim, inDim);
   var z: array<f32, 9>;
   for (var k = 0; k < 9; k++) { z[k] = textureLoad(taauDepth, clamp(ic + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), inDim - 1), 0); }
-  resolveAt(p, outDim, inDim, z);
+  resolveAt(p, outDim, inDim, z, 0.0);
 }
 @compute @workgroup_size(8, 8) fn resolveMS(@builtin(global_invocation_id) id: vec3u) {
   let outDim = vec2i(textureDimensions(taauOut));
@@ -98,10 +98,11 @@ fn taauCorner(p: vec2i, outDim: vec2i, inDim: vec2i) -> vec2i {
   let ic = taauCorner(p, outDim, inDim);
   var z: array<f32, 9>;
   for (var k = 0; k < 9; k++) { z[k] = textureLoad(taauDepthMS, clamp(ic + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), inDim - 1), 0); }
-  resolveAt(p, outDim, inDim, z);
+  resolveAt(p, outDim, inDim, z, 0.0);
 }
-/** the resolve for output pixel p, given the depths of the 3×3 texels round it (row by row from the top left) */
-fn resolveAt(p: vec2i, outDim: vec2i, inDim: vec2i, zIn: array<f32, 9>) {
+/** the resolve for output pixel p, given the depths of the 3×3 texels round it (row by row from the top left) and the
+ *  reactive mask there (0..1: 0 none) */
+fn resolveAt(p: vec2i, outDim: vec2i, inDim: vec2i, zIn: array<f32, 9>, react: f32) {
   var z = zIn;
   let inF = vec2f(inDim);
   let uv = (vec2f(p) + 0.5) / vec2f(outDim);
@@ -171,6 +172,9 @@ fn resolveAt(p: vec2i, outDim: vec2i, inDim: vec2i, zIn: array<f32, 9>) {
   let dNow = select(select(min(cc.w, 6.0e4), cc.z / max(cc.w, 1e-9), ortho), 0.0, sky);
   let dWas = select(select(min(pc.w, 6.0e4), pc.z / max(pc.w, 1e-9), ortho), 0.0, sky);
   var reset = T.jitter.z > 0.5;
+  // (the reactive mask's share of this frame here (taaureactive.wgsl's entries; 0 from the others), up to T.m.z: never
+  // all of it, or the jitter would flicker there)
+  let rx = select(0.0, clamp(react * T.m.y, 0.0, T.m.z), react > 0.0);
   var huv = uv;
   if (T.o.x > 0.5) {
     // (the app's own motion: what moves by itself reprojects too)
@@ -218,14 +222,17 @@ fn resolveAt(p: vec2i, outDim: vec2i, inDim: vec2i, zIn: array<f32, 9>) {
     // (and less history the faster it moves: every reprojection resamples it — a little softer each time)
     let mpx = length((uv - huv) * vec2f(outDim));
     a = 1.0 - (1.0 - a) * exp(-mpx * 0.025);
+    // (and this frame's colour where something translucent that moves by itself was drawn over the pixel — falling
+    // water, spray: marks the history can't follow, since they write no depth and no motion)
+    a = 1.0 - (1.0 - a) * (1.0 - rx);
     let curB = mix(curW, curN, conf * (1.0 - reject / 0.6));
     outT = mix(fromYCoCg(clipped), curB, a);
   }
   var o = itm(max(outT, vec3f(0.0)));
   if (!finite3(o)) { o = vec3f(0.0); }
   if (T.k.w > 0.5) {
-    // (debug: red where the history was dropped, the motion's size in green)
-    o = select(vec3f(0.0, length((uv - huv) * vec2f(outDim)) * 0.5, 0.0), vec3f(4.0, 0.0, 0.0), reset);
+    // (debug: red where the history was dropped, the motion's size in green, the reactive share in magenta)
+    o = select(vec3f(0.0, length((uv - huv) * vec2f(outDim)) * 0.5, 0.0), vec3f(4.0, 0.0, 0.0), reset) + vec3f(2.0, 0.0, 2.0) * rx;
   }
   textureStore(taauOut, p, vec4f(o, dNow));
 }

@@ -452,3 +452,32 @@ struct Out02 { @location(0) c: vec4f, @location(2) g: vec4f }
   assert.deepEqual(d02.fragment.targets.map((t) => t.writeMask), [0xf, 0, 0xf]);
   assert.deepEqual(d0.fragment.targets.map((t) => t.writeMask), [0xf, 0, 0]);
 });
+
+test('a reactive draw writes its coverage at the pass\'s reactive attachment, wherever it is, blended over', async () => {
+  const { Texture } = await import('../dist/src/resources.js');
+  const kit = fakeKit();
+  kit.device.createTexture = (d) => ({ ...d, createView: () => ({}), destroy() {} });
+  const sh = shader('test/reactive.wgsl', `
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i), 0.0, 0.0, 1.0); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.2, 0.2, 0.2, 0.4); }`);
+  const tex = (label, format = 'rgba16float') => new Texture(kit, { label, format, size: [4, 4] });
+  const depth = new Texture(kit, { label: 'depth', format: 'depth32float', size: [4, 4] });
+  const pass = new RenderPass(kit, {
+    label: 'scene.reactive',
+    color: [{ target: tex('hdr') }, { target: tex('motion') }, { target: tex('mask', 'r8unorm'), reactive: true }],
+    depth: { target: depth, clear: 0 },
+  });
+  pass.draw(sh, { label: 'spray', blend: 'add', depthWrite: false, reactive: 1 });
+  pass.draw(sh, { label: 'glass', blend: 'premultiplied', depthWrite: false });
+  pass.draw(sh, { label: 'rock' });
+  await pass.ready();
+  const spray = kit.compiled.find((d) => d.label === 'spray');
+  const glass = kit.compiled.find((d) => d.label === 'glass');
+  const rock = kit.compiled.find((d) => d.label === 'rock');
+  assert.deepEqual(spray.fragment.targets.map((t) => t.writeMask), [0xf, 0, 0xf]);
+  assert.equal(spray.fragment.targets[0].blend.color.dstFactor, 'one');
+  assert.equal(spray.fragment.targets[2].blend.color.dstFactor, 'one-minus-src-alpha');
+  assert.deepEqual(glass.fragment.targets.map((t) => t.writeMask), [0xf, 0, 0]);
+  // (an opaque draw in a pass whose third target is the mask isn't given the G-buffer's zero there)
+  assert.deepEqual(rock.fragment.targets.map((t) => t.writeMask), [0xf, 0, 0]);
+});

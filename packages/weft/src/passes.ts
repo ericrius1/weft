@@ -13,7 +13,7 @@ import type { Shader } from './shader';
 import { Binder, BindError, forgetBindings, type Bindable } from './binder';
 import { Ref, deref, Texture, TexView, StorageBuffer, RunAction, isDepthFormat, rawUid } from './resources';
 import { DrawBundle, type DrawBundleOptions } from './bundle';
-import { shaderWithZeroLocation } from './mrt-optout';
+import { shaderWithOutputs, type ExtraOutput } from './mrt-optout';
 
 type Num = number | (() => number);
 type Nums = number[] | (() => number[]);
@@ -486,6 +486,10 @@ export interface ColorAttachment {
   /** multisample resolve target */
   resolve?: Target;
   store?: boolean;
+  /** this attachment is the TAAU's reactive mask (TaauOptions.reactive: r8unorm, or a multisampled stand-in resolved
+   *  into it, as the colour is): the draws given `reactive` write their coverage over it, at whatever location it has
+   *  in this pass; no other draw writes it. One a pass */
+  reactive?: boolean;
 }
 export interface DepthAttachment { target: Texture | TexView | Ref; clear?: number | false; store?: boolean; readOnly?: boolean }
 export interface RenderPassOptions {
@@ -612,6 +616,13 @@ export interface DrawOptions<S extends Shader = Shader> {
    *  declares `override ALPHA_TO_COVERAGE: bool` is told whether it's on, so it can cut out by alpha (discard) where
    *  it isn't */
   alphaToCoverage?: boolean;
+  /** a translucent thing that moves by itself (falling water, spray, sparks, a flame): its coverage — its colour's alpha
+   *  at @location(0), times this (0..1, 1 the alpha as it is) — is written over the pass's reactive attachment
+   *  (ColorAttachment.reactive; blended 'over', 1 − Π(1 − a), whatever the draw's own blend), so the TAAU lets this
+   *  frame's colour in there instead of a history it can't reproject (it writes no depth, so no motion). The shader is
+   *  wrapped for it as it is for the G-buffer's opt-out; a pass without a reactive attachment draws it as it is. Keep
+   *  it to things that do move: a static translucent draw keeps its anti-aliasing better without */
+  reactive?: number;
   count?: Num;
   instances?: Num;
   first?: Num;
@@ -727,14 +738,20 @@ export class Draw<S extends Shader = Shader> {
   private resolveEffShader(): Shader {
     if (!this.fs) return this.shader;
     const f = this.pass.formats();
-    if (f.colors.length <= 2 || !f.depth || f.depthReadOnly || /[su]int/.test(f.colors[2])) return this.shader;
     const o = this.opts;
-    if ((o.depthWrite ?? true) === false || !isOpaqueBlend(o.blend)) return this.shader;
     const fsEntry = this.shader.reflect.entries.find((e) => e.name === this.fs);
     const locs = fsEntry?.targetLocations;
     const outs = fsEntry?.targets ?? 1;
-    if (locs ? locs.includes(2) : outs > 2) return this.shader;
-    return shaderWithZeroLocation(this.shader, this.fs, 2);
+    const writes = (l: number) => (locs ? locs.includes(l) : l < outs);
+    const add: ExtraOutput[] = [];
+    // (an opaque draw that doesn't write the G-buffer at 2 writes zeros there: none of what was drawn under it is left)
+    const rs = this.pass.reactiveSlot();
+    if (f.colors.length > 2 && rs !== 2 && f.depth && !f.depthReadOnly && !/[su]int/.test(f.colors[2])
+      && (o.depthWrite ?? true) !== false && isOpaqueBlend(o.blend) && !writes(2)) add.push({ loc: 2 });
+    // (a reactive draw writes its coverage at the pass's reactive attachment, wherever that is)
+    const g = o.reactive ?? 0;
+    if (rs >= 0 && g > 0 && writes(0) && !writes(rs)) add.push({ loc: rs, alpha: Math.min(1, g) });
+    return add.length ? shaderWithOutputs(this.shader, this.fs, add) : this.shader;
   }
   private pickEntries() {
     this.vs = pickEntry(this.shader, 'vertex', this.opts.vertex, this.label);
@@ -765,8 +782,11 @@ export class Draw<S extends Shader = Shader> {
     const fsEntry = this.fs ? this.effShader.reflect.entries.find((e) => e.name === this.fs) : undefined;
     const locs = fsEntry?.targetLocations;
     const outs = fsEntry?.targets ?? 1;
-    const blends: (BlendMode | undefined)[] = Array.isArray(o.blend) ? o.blend : f.colors.map(() => o.blend as BlendMode | undefined);
-    const masks: number[] = Array.isArray(o.writeMask) ? o.writeMask : f.colors.map(() => (o.writeMask as number | undefined) ?? 0xf);
+    // (the reactive attachment is blended 'over' and written whole, whatever the draw's one blend and mask: coverage
+    // piled up as 1 − Π(1 − a); a list of blends or masks says it for each target)
+    const rs = this.pass.reactiveSlot();
+    const blends: (BlendMode | undefined)[] = Array.isArray(o.blend) ? o.blend : f.colors.map((_, i) => (i === rs ? 'premultiplied' : o.blend as BlendMode | undefined));
+    const masks: number[] = Array.isArray(o.writeMask) ? o.writeMask : f.colors.map((_, i) => (i === rs ? 0xf : (o.writeMask as number | undefined) ?? 0xf));
     const targets: GPUColorTargetState[] = f.colors.map((format, i) => ({ format, blend: blendOf(blends[i]), writeMask: (locs ? locs.includes(i) : i < outs) ? masks[i] : 0 }));
     const a2c = !!o.alphaToCoverage && f.samples > 1;
     const tells = !!this.fs && !!this.effShader.reflect.entries.find((e) => e.name === this.fs)?.overrides.includes(A2C) && !(o.constants && A2C in o.constants);
@@ -1135,6 +1155,13 @@ export class RenderPass implements RunItem {
     if (v instanceof Texture) return { format: v.format, samples: v.samples };
     if (v instanceof TexView) return { format: v.texture.format, samples: v.texture.samples };
     throw new BindError(`${this.label}: attachment must be a Texture, a TexView or 'screen' (got ${String(v)})`);
+  }
+  /** the index of the colour attachment that's the reactive mask (ColorAttachment.reactive), or -1 */
+  reactiveSlot() {
+    const c = this.opts.color;
+    if (!c) return -1;
+    for (let i = 0; i < c.length; i++) if (c[i].reactive) return i;
+    return -1;
   }
   formats() {
     const colors = (this.opts.color ?? []).map((c) => this.targetFormat(c.target));

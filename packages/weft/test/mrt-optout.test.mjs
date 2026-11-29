@@ -72,3 +72,27 @@ test('shaderWithZeroLocation caches per (shader, version, fsName, loc) and updat
   const entry = s1.reflect.entries.find((e) => e.name === 'fs');
   assert.deepEqual(entry.targetLocations, [0, 2]);
 });
+
+test('wrapFragmentOutputs writes the colour alpha times a gain at the reactive location (direct and struct returns)', async () => {
+  const { wrapFragmentOutputs } = await import('../dist/src/mrt-optout.js');
+  const direct = `
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.5, 0.5, 0.5, 0.25); }
+`;
+  const a = wrapFragmentOutputs(direct, 'fs', [{ loc: 3, alpha: 0.5 }]);
+  assert.ok(a);
+  assert.match(a, /let w_r = weft_r3_0_5_fs\(\);/);
+  assert.match(a, /vec4f\(saturate\(w_r\.a \* 0\.5\)\)/);
+  assert.deepEqual(reflectWgsl(a).entries.find((e) => e.name === 'fs').targetLocations, [0, 3]);
+  const struct = `
+struct FOut { @location(0) c: vec4<f32>, @location(1) m: vec4f }
+@fragment fn fsM() -> FOut { return FOut(vec4f(1.0), vec4f(0.0)); }
+`;
+  const b = wrapFragmentOutputs(struct, 'fsM', [{ loc: 2 }, { loc: 3, alpha: 1 }]);
+  assert.ok(b);
+  assert.match(b, /w_r\.c, w_r\.m, vec4f\(0\.0\), vec4f\(saturate\(w_r\.c\.a \* 1\.0\)\)/);
+  assert.deepEqual(reflectWgsl(b).entries.find((e) => e.name === 'fsM').targetLocations, [0, 1, 2, 3]);
+  // (no vec4f colour at 0: nothing to take an alpha from)
+  assert.equal(wrapFragmentOutputs(`@fragment fn fs() -> @location(0) vec3f { return vec3f(1.0); }`, 'fs', [{ loc: 1, alpha: 1 }]), null);
+  // (the G-buffer's zero alone is written as it always was)
+  assert.equal(wrapFragmentOutputs(direct, 'fs', [{ loc: 2 }]), wrapFragmentZeroLocation(direct, 'fs', 2));
+});
