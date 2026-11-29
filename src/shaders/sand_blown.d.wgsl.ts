@@ -41,6 +41,7 @@ export interface BlownU {
   counts: Vec4;
   step: Vec4;
   eye: Vec4;
+  look: Vec4;
 }
 export interface BlownOut {
   pos: Vec4;

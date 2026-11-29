@@ -24,6 +24,7 @@ struct BlownU {
   counts: vec4u,   // x the pool, y the end of the saltation grains, z the end of the plumes, w the frame
   step: vec4f,     // x dt, y the share of the dead born a frame, z the eddies' clock (s), w -
   eye: vec4f,      // xyz the eye (what they're born round), w -
+  look: vec4f,     // how thick each kind is drawn (x grains, y plumes, z veils: 1 as designed), w the grains' size (1)
 }
 @group(3) @binding(0) var<uniform> BU: BlownU;
 @group(3) @binding(1) var<storage, read_write> blownGrains: array<BlownGrain>;
@@ -67,7 +68,7 @@ fn blownStep(@builtin(global_invocation_id) id: vec3u) {
     if (kind == 0u) {
       g.pos = vec3f(p.x, s.x + 0.02, p.y);
       g.vel = wv * (0.45 + 0.35 * blownRnd(i, 5u)) + vec3f(0.0, 1.2 + 1.6 * blownRnd(i, 6u), 0.0);
-      g.size = 0.012 + 0.02 * blownRnd(i, 7u);
+      g.size = (0.012 + 0.02 * blownRnd(i, 7u)) * BU.look.w;
       g.life = 0.5 + 1.0 * blownRnd(i, 8u);
     } else if (kind == 1u) {
       g.pos = vec3f(p.x, s.x + 0.1 + 0.4 * blownRnd(i, 5u), p.y);
@@ -148,7 +149,7 @@ struct BlownOut {
   if (kind == 0u) { a = 0.32 * pow(g.size / s, 0.7) * (1.0 - sandStep(25.0, 48.0, d)); }
   else if (kind == 1u) { a = 0.09 * (1.0 - sandStep(180.0, 250.0, d)); }
   else { a = 0.045 * (1.0 - sandStep(800.0, 940.0, d)) * sandStep(100.0, 220.0, d); }
-  a *= fadeLife;
+  a *= fadeLife * select(select(BU.look.z, BU.look.y, kind == 1u), BU.look.x, kind == 0u);
   c = blownAir(c, g.pos);
   o.col = vec4f(c * a, a);
   return o;
