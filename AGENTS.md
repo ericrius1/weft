@@ -494,7 +494,8 @@ feature without any error.
   Point lights are set with `r.setPointLights(list, camPos)`.
 - Other modules are imported by path: `@ericrius1/loom/terrain/clipmap`, `world/forest`, `weather/rainfall`,
   `render/volume`, `render/film`, `render/clouds`, `destruct/rubble`, `physics/box3d`, `audio` (a procedural Web Audio
-  engine: `audio.bus('sfx' | 'music' | 'amb')`), `camera/autopilot`, `particles`, `sim/lava` (lava flowing over a
+  engine: `audio.bus('sfx' | 'music' | 'amb')`), `camera/autopilot`, `particles`, `sand/*` (dunes, wind and saltation, footprints, shaped sand, blown sand: `#include "loom/sand_*"`; and
+  `audio/aeolian`, its sound), `sim/lava` (lava flowing over a
   heightfield, stepped on the GPU: `LavaFlow`; a host's own shader draws it with `#include "loom/lava_common"`).
   Each module's header comment explains how to use it.
   In `terrain/clipmap` (loom 0.1.19), `ClipSet.follow(x, z, fx?, fz?)` shifts toroidal windows ahead along velocity,
