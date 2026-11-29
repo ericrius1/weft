@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.25
+
+- `BlownSand`: `look` (option and field), how thick each kind is drawn and the grains' size, for a host whose eye is
+  close to the ground (real saltating grains are a fraction of a millimetre: a shimmer, not streaks).
+
 ## 0.1.24
 
 From Gemini 4 Neon's cross-model review of the sand family:
