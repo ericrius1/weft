@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.1.21
+
+Needs weft 0.2.9, as before. Additive: a new `sand/` family and `audio/aeolian`, nothing else changes.
+
+Sand, brought up from Portalverse's Singing Dunes (and, for the marks, Earth's `web/src/sand/`), past what Earth's
+beaches do:
+
+- **`sand/noise` + `loom/sand_noise`**: PCG lattice hashing, value and gradient noise and smooth min/max that give the
+  same numbers on the CPU and the GPU, so a heightfield a host draws is the one its players stand on (prefixed `sand*`
+  in WGSL: `loom/common` has its own `vnoise`, `smin`).
+- **`sand/dunes` + `loom/sand_dunes`**: an erg's pieces, CPU and GPU twins. `duneProfile`: a concave stoss to a sharp
+  brink and a slip face at the angle of repose (31°). `transverseDunes(p, DuneSet, supply, lod)`: crests across a wind,
+  sinuous, broken into crescents where their height fades, the small ones running ahead (a dune's speed goes as 1/H) so
+  the horns trail downwind as barchans' do; every term fading with the sampling's spacing (`lod`). `draa`: a ridged
+  network of mega-dunes.
+- **`sand/aeolian` + `loom/sand_aeolian`**: wind from the wall clock alone (the same weather for every player and every
+  view, nothing sent): swells, veer, and gusts as a field carried downwind by the speed's analytic integral; saltation
+  at 6.2 m/s and Bagnold's cube past it (`saltation(v)`), which a host uses for how hard sand blows, how fast marks fill
+  and how loud the hiss is. `DESERT` is an erg's climate.
+- **`sand/bend`**: sand that's been shaped (`BendField`): a 25 cm heightfield in 8 m tiles over the host's ground, CPU-
+  side so walking and collisions read what's drawn; brushes that conserve sand (a pillar from its moat, a wall and
+  stairs from trenches, a crater's sand on its rim, a mound), packing (packed sand stands near vertical and loosens over
+  minutes, faster in wind, toward the angle of repose), slumping cell to cell, the wind's creep, and the avalanche each
+  step (mass and where) for the audio. Tile versions and texels for the host's GPU window.
+- **`sand/marks`, `sand/store`, `sand/field` + `loom/sand_field`, `loom/sand_read`**: Earth's footprint field (marks as
+  capsules kept on the CPU, a simulated 2 cm window and a coarse one round the player, the read side with parallax)
+  made host-neutral, with the wind's wear: the near window softens by the saltation and every kept mark wears at the
+  same pace (`worn`), so one drawn back into a window comes back as worn as it should be and is let go under 1 mm.
+  `SandMarks` keeps the clock, the wear and the `SandView` (`bind()` for the ground's draw).
+- **`sand/blown` + `loom/sand_blown`**: sand in the air on the GPU: saltation grains hopping near the eye, plumes off the
+  brinks, veils off far crests, each born only where the host's wind lifts sand (so a gust is seen sweeping across);
+  the host's shader defines its ground, wind and light (five functions) and includes it.
+- **`audio/aeolian`** (`AeolianSoundscape`): wind over sand heard, on the same model: the body and flow of the wind, the
+  gust still coming heard from upwind (HRTF), saltation's hiss and crackle as the sand flux, aeolian tones at St·V/d,
+  booming dunes where shaped sand slides and far dunes singing now and then; footsteps, shaping, a wave's whoomp. Takes
+  an `OfflineAudioContext` to render to a file.
+- Tests: `npm test -w @ericrius1/loom` (the CPU halves, against dist).
+
 ## 0.1.20
 
 Needs weft 0.2.9, as before. Backwards-compatible `world/forest` packing and dynamic tail upgrades.
