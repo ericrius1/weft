@@ -117,8 +117,9 @@ export class BodyState {
      *  (per s) under a goal's `ease` */
     dt = 0;
     at = null;
+    yaw = null;
     v = null;
-    reset() { this.x = null; this.pole = [null, null]; this.lam = 1e-2; this.at = null; this.v = null; }
+    reset() { this.x = null; this.pole = [null, null]; this.lam = 1e-2; this.at = null; this.yaw = null; this.v = null; }
 }
 // the spine's share of a bend over its lumbar and thoracic segments: by their ranges (each reaches its limit together)
 const SHARE = {
@@ -423,21 +424,42 @@ export function solveBody(M, G, S, iters = 4, debug) {
             S.heel = S2.heel;
             S.pole = S2.pole;
             S.lam = S2.lam;
+            S.at = S2.at;
+            S.yaw = S2.yaw;
             return b;
         }
         return a;
     }
     let x;
-    // carry last frame's trunk along with the goal's frame (a body on a moving ride — bike, car, board, dragon — stays
-    // in the ride's own frame instead of being pulled behind by the world-space continuity residual)
+    // carry last frame's trunk along with the goal's frame (translation AND yaw rotation: a body on a moving/turning
+    // ride — bike, glider, car, board, dragon — stays in the ride's own frame instead of being pulled behind by the
+    // world-space continuity residual)
     if (S.x && S.at) {
-        S.x[0] += G.at[0] - S.at[0];
+        let dx = S.x[0] - S.at[0], dz = S.x[2] - S.at[2];
+        if (S.yaw !== null && G.yaw !== S.yaw) {
+            const d = G.yaw - S.yaw, c = Math.cos(d), sn = Math.sin(d);
+            const rx = dx * c + dz * sn, rz = -dx * sn + dz * c;
+            dx = rx;
+            dz = rz;
+            for (let i = 0; i < 2; i++) {
+                const p = S.pole[i];
+                if (p)
+                    S.pole[i] = [p[0] * c + p[2] * sn, p[1], -p[0] * sn + p[2] * c];
+            }
+            if (S.v) {
+                const vx = S.v[0], vz = S.v[2];
+                S.v[0] = vx * c + vz * sn;
+                S.v[2] = -vx * sn + vz * c;
+            }
+        }
+        S.x[0] = G.at[0] + dx;
         S.x[1] += G.at[1] - S.at[1];
-        S.x[2] += G.at[2] - S.at[2];
+        S.x[2] = G.at[2] + dz;
     }
     // (where the trunk was, already carried into this frame's goal origin, for an `ease`)
     const x0 = S.x ? S.x.slice() : null, at0 = S.at;
     S.at = [G.at[0], G.at[1], G.at[2]];
+    S.yaw = G.yaw;
     if (S.x)
         x = S.x.slice();
     else {

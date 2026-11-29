@@ -171,6 +171,7 @@ export declare class BodyState {
      *  (per s) under a goal's `ease` */
     dt: number;
     at: V3 | null;
+    yaw: number | null;
     v: number[] | null;
     reset(): void;
 }
