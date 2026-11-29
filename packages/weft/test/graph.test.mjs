@@ -168,6 +168,26 @@ test('RenderPass phases insert draws in phase + order buckets regardless of decl
   );
 });
 
+test('RenderPass phases stay in phase order after a place() whose anchor is elsewhere', async () => {
+  const kit = warmKit(0);
+  const sh = shader('test/phased2.wgsl', QUAD);
+  const pass = new RenderPass(kit, { label: 'space', color: [{ target: 'screen' }], phases: ['opaque', 'translucent'] });
+  pass.draw(sh, { label: 'a.walls' });
+  pass.draw(sh, { label: 'a.glass', phase: 'translucent' });
+  // (a site placed beside an anchor this pass doesn't have: its draws at the end, its walls after the glass before)
+  pass.place('not-here', 'after', () => {
+    pass.draw(sh, { label: 'b.glass', phase: 'translucent' });
+    pass.draw(sh, { label: 'b.walls' });
+  });
+  // (and a later site, binary-searched in: must still land in its phase)
+  pass.draw(sh, { label: 'c.walls' });
+  pass.draw(sh, { label: 'c.glass', phase: 'translucent' });
+  assert.deepEqual(pass.draws.map((d) => d.label), ['a.walls', 'b.walls', 'c.walls', 'a.glass', 'b.glass', 'c.glass']);
+  // (within a phase a place() still puts its draws beside its anchor)
+  pass.place('a.walls', 'after', () => { pass.draw(sh, { label: 'd.walls' }); });
+  assert.deepEqual(pass.draws.map((d) => d.label), ['a.walls', 'd.walls', 'b.walls', 'c.walls', 'a.glass', 'b.glass', 'c.glass']);
+});
+
 test('FrameGraph orders phases, caches entries until dirty, and gates/removes owners', () => {
   const g = new FrameGraph(['compute', 'shadow', 'scene', 'post']);
   const item = (label) => ({ label, encode() {} });
