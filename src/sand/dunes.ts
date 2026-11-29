@@ -5,7 +5,7 @@
 //   import { transverseDunes, draa, type DuneSet } from '@ericrius1/loom/sand/dunes';
 //   const h = transverseDunes(x, z, MY_DUNES, supply, 0.25)[0] + draa(x, z, MY_DRAA);
 //   // and in WGSL: const MY_DUNES = DuneSet(...); transverseDunes(p, MY_DUNES, supply, lod).x + draa(p, MY_DRAA)
-import { gnoise, smin, smoothstep, vnoise } from './noise';
+import { gnoise, smin, smoothstep, vnoise } from './noise.js';
 
 export const REPOSE_DEG = 31;
 /** dry sand's angle of repose (as the shader's SAND_TAN_REPOSE) */

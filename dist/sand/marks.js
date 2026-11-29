@@ -1,7 +1,7 @@
 import readShader from '../shaders/sand_read.wgsl';
-import { Field, DESKTOP, PHONE } from './field';
-export { MARK, Store } from './store';
-import { MARK, Store } from './store';
+import { Field, DESKTOP, PHONE } from './field.js';
+export { MARK, Store } from './store.js';
+import { MARK, Store } from './store.js';
 /**
  *   import { SandMarks } from '@ericrius1/loom/sand/marks';
  *   const marks = new SandMarks(kit, phone);                 // bind marks.tex[0], marks.tex[1] as sandL0, sandL1

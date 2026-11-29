@@ -11,7 +11,7 @@
  * something new.
  */
 import { Ref, type Compute, type Kit, type PingPong, type RunEntry, type StorageBuffer, type Texture, type UniformBuffer } from '@ericrius1/weft';
-import { type Mark, type Store } from './store';
+import { type Mark, type Store } from './store.js';
 export interface LevelSpec {
     n: number;
     texel: number;

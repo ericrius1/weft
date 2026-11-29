@@ -22,7 +22,7 @@
  *
  * Every layer follows the wind continuously (setTargetAtTime), so there are no steps and no loops you can hear.
  */
-import { saltation } from '../sand/aeolian';
+import { saltation } from '../sand/aeolian.js';
 
 export type V3 = [number, number, number];
 

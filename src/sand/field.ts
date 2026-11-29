@@ -12,7 +12,7 @@
  */
 import { Ref, type Compute, type Kit, type PingPong, type RunEntry, type StorageBuffer, type Texture, type UniformBuffer } from '@ericrius1/weft';
 import fieldShader from '../shaders/sand_field.wgsl';
-import { MARK_FLOATS, packMark, type Mark, type Store } from './store';
+import { MARK_FLOATS, packMark, type Mark, type Store } from './store.js';
 
 export interface LevelSpec { n: number; texel: number; sim: boolean; minW: number }
 

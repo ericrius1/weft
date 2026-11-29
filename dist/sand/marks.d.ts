@@ -9,9 +9,9 @@
  *     a scuff behind a hard landing.
  */
 import type { Kit, Ref, RunEntry, Texture, UniformBuffer } from '@ericrius1/weft';
-import { Field } from './field';
-export { MARK, Store, type Mark, type MarkKind, type Shelf } from './store';
-import { Store, type Mark, type MarkKind, type Shelf } from './store';
+import { Field } from './field.js';
+export { MARK, Store, type Mark, type MarkKind, type Shelf } from './store.js';
+import { Store, type Mark, type MarkKind, type Shelf } from './store.js';
 export type V3 = [number, number, number];
 /**
  *   import { SandMarks } from '@ericrius1/loom/sand/marks';

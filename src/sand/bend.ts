@@ -17,7 +17,7 @@
  *
  * What slid each step (its mass and where) is the avalanche a host can hear the dunes sing with (audio/aeolian).
  */
-import { REPOSE_DEG } from './dunes';
+import { REPOSE_DEG } from './dunes.js';
 
 export const CELL = 0.25;
 export const TILE = 32;

@@ -12,7 +12,7 @@
  */
 import { Ref } from '@ericrius1/weft';
 import fieldShader from '../shaders/sand_field.wgsl';
-import { MARK_FLOATS, packMark } from './store';
+import { MARK_FLOATS, packMark } from './store.js';
 export const DESKTOP = [
     { n: 2048, texel: 0.02, sim: true, minW: 0 },
     { n: 2048, texel: 0.08, sim: false, minW: 0 },

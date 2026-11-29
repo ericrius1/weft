@@ -22,7 +22,7 @@
  *
  * Every layer follows the wind continuously (setTargetAtTime), so there are no steps and no loops you can hear.
  */
-import { saltation } from '../sand/aeolian';
+import { saltation } from '../sand/aeolian.js';
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 function noiseBuffer(ac, seconds, kind, seed) {
