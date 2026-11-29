@@ -786,7 +786,7 @@ export class Draw<S extends Shader = Shader> {
     // (the reactive attachment is blended 'over' and written whole, whatever the draw's one blend and mask: coverage
     // piled up as 1 − Π(1 − a); a list of blends or masks says it for each target)
     const rs = this.pass.reactiveSlot();
-    const blends: (BlendMode | undefined)[] = Array.isArray(o.blend) ? o.blend : f.colors.map((_, i) => (i === rs ? 'premultiplied' : o.blend as BlendMode | undefined));
+    const blends: (BlendMode | undefined)[] = f.colors.map((_, i) => (Array.isArray(o.blend) ? o.blend[i] ?? (i === rs ? 'premultiplied' : undefined) : i === rs ? 'premultiplied' : o.blend as BlendMode | undefined));
     const masks: number[] = Array.isArray(o.writeMask) ? o.writeMask : f.colors.map((_, i) => (i === rs ? 0xf : (o.writeMask as number | undefined) ?? 0xf));
     const targets: GPUColorTargetState[] = f.colors.map((format, i) => ({ format, blend: blendOf(blends[i]), writeMask: (locs ? locs.includes(i) : i < outs) ? masks[i] : 0 }));
     const a2c = !!o.alphaToCoverage && f.samples > 1;

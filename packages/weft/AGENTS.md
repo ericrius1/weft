@@ -146,8 +146,8 @@ or a `GPUSampler` from `kit.sampler(desc)`.
 | call | what |
 | --- | --- |
 | `kit.compute(shader, { entry, bind, constants, threads \| workgroups \| indirect, view, enabled, tags, owner })` | one dispatch. `threads` is divided by the shader's `@workgroup_size` for you. `tags`/`owner` carry typed metadata on the record (`hasTag(t)`) |
-| `kit.pass({ color: [{ target, clear, resolve }], depth: { target, clear, readOnly }, view, viewport, shared, replay, phases, autoDepthBias, enabled })` | a render pass. `target: 'screen'` is the canvas. `clear: false` loads what's there. `phases: ['sky', 'opaque', 'water', ...]` orders draws by declared `phase` + `order` (no `place()` splicing needed). `autoDepthBias` (default `true` on color+depth passes) eliminates inter-draw, same-pipeline (via dynamic `setViewport` `maxDepth`), `cull: 'none'` back-face, and static-instance coplanar z-fighting automatically |
-| `pass.draw(shader, { vertex, fragment, bind, constants, count, instances, indices, indirect, blend, cull, depthWrite, depthCompare, depthLayer, backFaceBias, instanceBias, topology, enabled, fallback, phase, order, tags, owner })` | a draw in the pass. `fragment: null` makes it depth-only. `count` and `instances` can be functions, which are evaluated each frame. `depthLayer` (`'terrain' \| 'base' \| 'detail' \| 'decal' \| 'overlay'` or integer; `'terrain'` = exact 0) controls reversed-Z coplanar layering without manual bias tuning; `backFaceBias: false` opts an opaque `cull: 'none'` draw out of front-beats-back splitting; `instanceBias: false` opts a static instanced draw out of `WEFT_INST_BIAS`. `fallback`: see Debugging. `phase`/`order` sort within a phased pass; `tags`/`owner` replace regex-matching labels. `alphaToCoverage`, `writeMask`, `vertexBuffers`: below the table |
+| `kit.pass({ color: [{ target, clear, resolve }], depth: { target, clear, readOnly }, view, viewport, shared, replay, phases, autoDepthBias, enabled })` | a render pass. `target: 'screen'` is the canvas. `clear: false` loads what's there. `phases: ['sky', 'opaque', 'water', ...]` orders draws by declared `phase` + `order` (no `place()` splicing needed). A colour attachment `reactive: true` (the last) is the TAAU's reactive mask (Recipes). `autoDepthBias` (default `true` on color+depth passes) eliminates inter-draw, same-pipeline (via dynamic `setViewport` `maxDepth`), `cull: 'none'` back-face, and static-instance coplanar z-fighting automatically |
+| `pass.draw(shader, { vertex, fragment, bind, constants, count, instances, indices, indirect, blend, cull, depthWrite, depthCompare, depthLayer, backFaceBias, instanceBias, topology, enabled, fallback, phase, order, tags, owner, reactive })` | a draw in the pass. `fragment: null` makes it depth-only. `count` and `instances` can be functions, which are evaluated each frame. `depthLayer` (`'terrain' \| 'base' \| 'detail' \| 'decal' \| 'overlay'` or integer; `'terrain'` = exact 0) controls reversed-Z coplanar layering without manual bias tuning; `backFaceBias: false` opts an opaque `cull: 'none'` draw out of front-beats-back splitting; `instanceBias: false` opts a static instanced draw out of `WEFT_INST_BIAS`. `fallback`: see Debugging. `phase`/`order` sort within a phased pass; `tags`/`owner` replace regex-matching labels. `reactive`: a translucent draw that moves by itself writes its coverage into the pass's reactive mask (Recipes). `alphaToCoverage`, `writeMask`, `vertexBuffers`: below the table |
 | `pass.fullscreen(shader, { bind, … })` | a fullscreen triangle. The shader includes `weft/fullscreen` and has a fragment entry taking `FullscreenOut` |
 | `pass.bundle(label, opts?).draw(...)` | static draws recorded once into a `GPURenderBundle` and re-recorded only when something they use changes (`opts`: `{ phase, order, tags, owner }`) |
 | `pass.place(anchor, 'before' \| 'after', () => { …declare… })` | the draws and bundles declared inside go next to `anchor` (a draw or bundle of the pass, or a label) in the pass's order, not at its end. Returns them. Prefer `phases` on `kit.pass` for new passes; on a phased pass the phase order wins (0.2.27: placed draws are sorted into their phase, beside the anchor within it) |
@@ -155,7 +155,7 @@ or a `GPUSampler` from `kit.sampler(desc)`.
 | `kit.copy(src, dst)`, `kit.raw(enc => …)`, `kit.action(() => …)`, `pingpong.swap` | a copy, raw encoder access, and a CPU step at that point in the list |
 | `new MipChain(kit, tex)` | fills a texture's mips |
 | `kit.hiz(sceneZ, opts?)` / `new HiZ(kit, sceneZ, opts?)` | builds a conservative min/max `rg16float` hierarchical linear-depth pyramid (`hiz.texture`, half-res to 1×1) via `textureLoad` |
-| `new Taau(kit, hdr, depth, opts)` | temporal AA and upscaling. Run `taau.items`, then read `taau.out`. `opts.motion`: the moving draws' own motion (Recipes) |
+| `new Taau(kit, hdr, depth, opts)` | temporal AA and upscaling. Run `taau.items`, then read `taau.out`. `opts.motion`: the moving draws' own motion; `opts.reactive`: a mask the moving translucent draws write (Recipes) |
 
 Three more draw options, less often needed:
 
@@ -302,7 +302,8 @@ the kit's.
    the same frame don't reach the shaders unless you call `view.update(true)`.
 5. **Leave `camera.jitter` alone when TAAU is on.** Taau sets it for the next frame as its items run. After a teleport
    or a cut, call `camera.cut()` (or `taau.cut()`). When a floating origin moves, call `taau.shift(dx, dy, dz)`. Things
-   that move by themselves ghost less if you hand over motion vectors (`velocity`: rg = uv now − uv last frame).
+   that move by themselves ghost less if you hand over motion vectors (`velocity`: rg = uv now − uv last frame), and
+   translucent ones that move by themselves (falling water, spray) with a reactive mask (Recipes).
 6. **A Ref's target can change only between run epochs**, because a bind group is resolved once per epoch. Each
    `kit.run` starts an epoch, and so does each `RunAction` in it. That's why `pingpong.swap` is a run item: put it in
    the list between the passes that should see each side.
@@ -434,6 +435,35 @@ front of a moving one is fine. An MSAA scene's target is multisampled like the d
 and throws if `motion.samples !== depth.samples`).
 The texel: uv now − uv last frame (y down) without either frame's jitter (`Frame.jitterNdc`), the view distance then,
 the view distance now (0: nothing written).
+
+**Translucent things that move by themselves stay crisp** (falling water's marks at 30 m/s, spray, sparks, flames).
+They write no depth, so no motion either: reprojected by the camera, their history trails them. A reactive mask (FSR's
+idea) tells the TAAU where to take this frame's colour instead. Give the passes that draw them one more colour
+attachment, **always the last**, marked `reactive: true`, and give those draws `reactive` (0..1):
+```ts
+const reactive = kit.texture({ label: 'reactive', format: 'r8unorm', size: 'render', usage: ['render', 'sample'] });
+// MSAA: a multisampled stand-in in the MSAA passes, resolved into the mask as the colour is (store it if a later MSAA
+// pass loads it); a one-sample pass after the resolve attaches `reactive` itself
+const reactiveMs = kit.texture({ label: 'reactive.ms', format: 'r8unorm', size: 'render', samples: 4, usage: ['render'] });
+const scene = kit.pass({ color: [{ target: hdrMs, resolve: hdr }, { target: motion },
+  { target: reactiveMs, resolve: reactive, store: true, clear: [0, 0, 0, 0], reactive: true }], depth: { target: depth, clear: 0 } });
+scene.draw(falls, { blend: 'premultiplied', depthWrite: false, reactive: 1 });   // its shader unchanged
+const taau = new Taau(kit, hdr, depth, { motion, reactive });                     // the one-sample mask
+```
+- weft writes the draw's coverage for it: its colour's alpha at `@location(0)` (a `vec4f`), times `reactive`, at
+  whatever location the mask has in that pass (the fragment entry is wrapped, as for the G-buffer's opt-out), blended
+  'over' (1 − Π(1 − a)) whatever the draw's own blend. A draw without `reactive`, or in a pass without the attachment,
+  is drawn as before. A premultiplied or additive draw's alpha is its coverage; a draw whose alpha isn't should give a
+  lower gain.
+- `pass.formats().colors` leaves the mask out (it's `formats().reactive`), so code that picks a shader variant by how
+  many colour targets a pass has (motion at 1, a G-buffer at 2) picks as it did without it; `pass.reactiveSlot()` is
+  its index.
+- The TAAU reads it (the most of the four texels round each output pixel: one gather) and raises this frame's share
+  there to `1 − (1 − a)(1 − min(mask × params.reactive, params.reactiveMax))`. `reactiveMax` (0.8) keeps some
+  history, so the jitter's own flicker is still smoothed; `params.reactive = 0` turns it off without a recompile;
+  `params.debug` shows its share in magenta.
+- Keep it to what moves: a static translucent draw (glass, a still pool) keeps its anti-aliasing better without, and a
+  wide, slow veil of mist wants a lower gain (World gives a fall's sheet 1, its billows 0.5).
 
 **A planetarium dome**: `new Fulldome(kit, { size, source })` stitches six `Camera.shift` views into a 180° fisheye.
 Turn off screen-space effects (vignette, grain, lens flares, shafts, motion blur, temporal accumulation) while
