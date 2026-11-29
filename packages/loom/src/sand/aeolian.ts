@@ -13,7 +13,7 @@
 //   const w = windAt(windClock(), DESERT);
 //   const v = w.speed * gustAt(x, z, w, DESERT);  const blow = saltation(v);
 //   // the GPU: sandGust(p, DESERT_DIR, w.travel, w.time, 190.0), sandSaltation(v)
-import { vnoise } from './noise';
+import { vnoise } from './noise.js';
 
 /** the speed dry sand starts to blow at (m/s, at 2 m) */
 export const SALTATION_V = 6.2;

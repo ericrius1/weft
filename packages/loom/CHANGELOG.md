@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.22
+
+- `sand/*` and `audio/aeolian` import their siblings with `.js` extensions, so they load in Node too (a host's
+  tests, tools) and not only through a bundler.
+
 ## 0.1.21
 
 Needs weft 0.2.9, as before. Additive: a new `sand/` family and `audio/aeolian`, nothing else changes.

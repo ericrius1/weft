@@ -10,9 +10,9 @@
  */
 import type { Kit, Ref, RunEntry, Texture, UniformBuffer } from '@ericrius1/weft';
 import readShader from '../shaders/sand_read.wgsl';
-import { Field, DESKTOP, PHONE } from './field';
-export { MARK, Store, type Mark, type MarkKind, type Shelf } from './store';
-import { MARK, Store, type Mark, type MarkKind, type Shelf } from './store';
+import { Field, DESKTOP, PHONE } from './field.js';
+export { MARK, Store, type Mark, type MarkKind, type Shelf } from './store.js';
+import { MARK, Store, type Mark, type MarkKind, type Shelf } from './store.js';
 
 export type V3 = [number, number, number];
 
