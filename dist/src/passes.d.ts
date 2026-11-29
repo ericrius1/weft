@@ -418,6 +418,14 @@ export declare class RenderPass implements RunItem {
     private itemKey;
     constructor(kit: Kit, opts: RenderPassOptions);
     private resolvePhase;
+    /** (a phased pass) whether its draws may be out of phase order: something was placed (place()), or pushed while
+     *  placing; put back in order, stably, before the next insert and when the outermost place() ends */
+    private unsorted;
+    /** (a phased pass) its draws in phase order again, stably (ties keep their order: a place() beside its anchor, then
+     *  declaration order). Without it, one place() whose anchor wasn't in the pass left its draws at the end whatever
+     *  their phase, and every binary-searched insert after that could land on the wrong side of them: a site's glass
+     *  drawn before its walls, the walls then drawn over it */
+    private sortPhased;
     private insertPhased;
     draw<S extends Shader>(shader: S, opts?: DrawOptions<S>): Draw<S>;
     /** a bundle of static draws at this point of the pass's order: its draws are recorded once into a GPURenderBundle

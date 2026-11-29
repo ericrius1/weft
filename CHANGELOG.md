@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.27
+
+A phased pass draws in phase order, however its draws arrived.
+
+- **Phased passes stay sorted (`src/passes.ts`)**: `RenderPass` with `phases` puts its draws back in phase order, stably, before
+  each phased insert and when the outermost `place()` ends. Before, a `place()` whose anchor wasn't in the pass left its draws
+  at the end whatever their phase, and each binary-searched insert after that could land on the wrong side of them: on
+  World's San Francisco sheet a site's glass and translucent draws were drawn before later sites' walls (the Academy's
+  jellies and its tank's water drawn over by the hall). Within a phase, `place()` still puts its draws beside its anchor.
+
 ## 0.2.26
 
 Anti-z-fighting fixes for replay passes, stronger inter-shader/viewport bias separation, and faster `separateCoplanar()`; 100% backwards-compatible.

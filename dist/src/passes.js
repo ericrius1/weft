@@ -958,12 +958,39 @@ export class RenderPass {
         }
         return this.phaseIdx.size;
     }
+    /** (a phased pass) whether its draws may be out of phase order: something was placed (place()), or pushed while
+     *  placing; put back in order, stably, before the next insert and when the outermost place() ends */
+    unsorted = false;
+    /** (a phased pass) its draws in phase order again, stably (ties keep their order: a place() beside its anchor, then
+     *  declaration order). Without it, one place() whose anchor wasn't in the pass left its draws at the end whatever
+     *  their phase, and every binary-searched insert after that could land on the wrong side of them: a site's glass
+     *  drawn before its walls, the walls then drawn over it */
+    sortPhased() {
+        this.unsorted = false;
+        if (!this.phaseIdx)
+            return;
+        const key = this.itemKey, end = this.phaseIdx.size, draws = this.draws;
+        const cmp = (a, b) => {
+            const ka = key.get(a), kb = key.get(b);
+            const pa = ka ? ka[0] : end, pb = kb ? kb[0] : end;
+            return pa !== pb ? pa - pb : (ka ? ka[1] : 0) - (kb ? kb[1] : 0);
+        };
+        for (let i = 1; i < draws.length; i++) {
+            if (cmp(draws[i - 1], draws[i]) > 0) {
+                draws.sort(cmp);
+                return;
+            }
+        }
+    }
     insertPhased(item, phaseIdx, order) {
         this.itemKey.set(item, [phaseIdx, order]);
         if (!this.phaseIdx || this.placing.length) {
+            if (this.phaseIdx)
+                this.unsorted = true;
             this.draws.push(item);
             return;
         }
+        this.sortPhased();
         const draws = this.draws, n = draws.length;
         if (!n) {
             draws.push(item);
@@ -1037,6 +1064,9 @@ export class RenderPass {
                         if (at < stack[i])
                             stack[i] += placed.length;
             }
+            // (a phased pass: back in phase order once the outermost place is done, beside the anchor within its phase)
+            if (this.phaseIdx && !stack.length)
+                this.sortPhased();
         }
         return placed;
     }
