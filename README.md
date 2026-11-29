@@ -37,6 +37,10 @@ A cinematic WebGPU renderer on [`@ericrius1/weft`](https://github.com/ericrius1/
   volume.
 - **Things that break**: Voronoi fracture of convex cells, bonded rubble, one draw for thousands of pieces, physics on
   [box3d.js](https://github.com/isaac-mason/box3d.js).
+- **Sand** (`sand/*`, `#include "loom/sand_*"`): dunes with slip faces at the angle of repose and barchans' horns, CPU
+  and GPU twins (players stand on what's drawn); wind from the wall clock with gusts carried downwind and Bagnold's
+  saltation; footprints and drawn marks the wind wears away; sand shaped into pillars, walls and stairs that loosens
+  and slumps; sand blowing off the crests; and `audio/aeolian`, the wind and the singing dunes heard.
 - **Sound**: a procedural audio engine (Web Audio, no samples) — ambience, foley, Minnaert-bubble water, engines,
   fire (a dragon's breath, a blaze, its crackle, ignition, dousing), a dragon's roar and wingbeats, the wind of fast
   flight, generative scores.
