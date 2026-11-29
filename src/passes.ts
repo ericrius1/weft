@@ -13,7 +13,7 @@ import type { Shader } from './shader';
 import { Binder, BindError, forgetBindings, type Bindable } from './binder';
 import { Ref, deref, Texture, TexView, StorageBuffer, RunAction, isDepthFormat, rawUid } from './resources';
 import { DrawBundle, type DrawBundleOptions } from './bundle';
-import { shaderWithZeroLocation } from './mrt-optout';
+import { shaderWithOutputs, type ExtraOutput } from './mrt-optout';
 
 type Num = number | (() => number);
 type Nums = number[] | (() => number[]);
@@ -486,6 +486,11 @@ export interface ColorAttachment {
   /** multisample resolve target */
   resolve?: Target;
   store?: boolean;
+  /** this attachment is the TAAU's reactive mask (TaauOptions.reactive: r8unorm, or a multisampled stand-in resolved
+   *  into it, as the colour is). It must be the pass's last colour attachment, and it isn't counted in
+   *  `pass.formats().colors` (given there as `reactive`), so a draw that picks its shader by the number of colour
+   *  targets picks as it did without. Only the draws given `reactive` write it, at whatever location it has */
+  reactive?: boolean;
 }
 export interface DepthAttachment { target: Texture | TexView | Ref; clear?: number | false; store?: boolean; readOnly?: boolean }
 export interface RenderPassOptions {
@@ -612,6 +617,13 @@ export interface DrawOptions<S extends Shader = Shader> {
    *  declares `override ALPHA_TO_COVERAGE: bool` is told whether it's on, so it can cut out by alpha (discard) where
    *  it isn't */
   alphaToCoverage?: boolean;
+  /** a translucent thing that moves by itself (falling water, spray, sparks, a flame): its coverage — its colour's alpha
+   *  at @location(0), times this (0..1, 1 the alpha as it is) — is written over the pass's reactive attachment
+   *  (ColorAttachment.reactive; blended 'over', 1 − Π(1 − a), whatever the draw's own blend), so the TAAU lets this
+   *  frame's colour in there instead of a history it can't reproject (it writes no depth, so no motion). The shader is
+   *  wrapped for it as it is for the G-buffer's opt-out; a pass without a reactive attachment draws it as it is. Keep
+   *  it to things that do move: a static translucent draw keeps its anti-aliasing better without */
+  reactive?: number;
   count?: Num;
   instances?: Num;
   first?: Num;
@@ -727,14 +739,20 @@ export class Draw<S extends Shader = Shader> {
   private resolveEffShader(): Shader {
     if (!this.fs) return this.shader;
     const f = this.pass.formats();
-    if (f.colors.length <= 2 || !f.depth || f.depthReadOnly || /[su]int/.test(f.colors[2])) return this.shader;
     const o = this.opts;
-    if ((o.depthWrite ?? true) === false || !isOpaqueBlend(o.blend)) return this.shader;
     const fsEntry = this.shader.reflect.entries.find((e) => e.name === this.fs);
     const locs = fsEntry?.targetLocations;
     const outs = fsEntry?.targets ?? 1;
-    if (locs ? locs.includes(2) : outs > 2) return this.shader;
-    return shaderWithZeroLocation(this.shader, this.fs, 2);
+    const writes = (l: number) => (locs ? locs.includes(l) : l < outs);
+    const add: ExtraOutput[] = [];
+    // (an opaque draw that doesn't write the G-buffer at 2 writes zeros there: none of what was drawn under it is left)
+    const rs = this.pass.reactiveSlot();
+    if (f.colors.length > 2 && rs !== 2 && f.depth && !f.depthReadOnly && !/[su]int/.test(f.colors[2])
+      && (o.depthWrite ?? true) !== false && isOpaqueBlend(o.blend) && !writes(2)) add.push({ loc: 2 });
+    // (a reactive draw writes its coverage at the pass's reactive attachment, wherever that is)
+    const g = o.reactive ?? 0;
+    if (rs >= 0 && g > 0 && writes(0) && !writes(rs)) add.push({ loc: rs, alpha: Math.min(1, g) });
+    return add.length ? shaderWithOutputs(this.shader, this.fs, add) : this.shader;
   }
   private pickEntries() {
     this.vs = pickEntry(this.shader, 'vertex', this.opts.vertex, this.label);
@@ -761,12 +779,15 @@ export class Draw<S extends Shader = Shader> {
 
   private descriptor(cullOverride?: 'back' | 'front'): GPURenderPipelineDescriptor {
     const o = this.opts, module = NO_MODULE;
-    const f = this.pass.formats();
+    const f = this.pass.targetFormats();
     const fsEntry = this.fs ? this.effShader.reflect.entries.find((e) => e.name === this.fs) : undefined;
     const locs = fsEntry?.targetLocations;
     const outs = fsEntry?.targets ?? 1;
-    const blends: (BlendMode | undefined)[] = Array.isArray(o.blend) ? o.blend : f.colors.map(() => o.blend as BlendMode | undefined);
-    const masks: number[] = Array.isArray(o.writeMask) ? o.writeMask : f.colors.map(() => (o.writeMask as number | undefined) ?? 0xf);
+    // (the reactive attachment is blended 'over' and written whole, whatever the draw's one blend and mask: coverage
+    // piled up as 1 − Π(1 − a); a list of blends or masks says it for each target)
+    const rs = this.pass.reactiveSlot();
+    const blends: (BlendMode | undefined)[] = f.colors.map((_, i) => (Array.isArray(o.blend) ? o.blend[i] ?? (i === rs ? 'premultiplied' : undefined) : i === rs ? 'premultiplied' : o.blend as BlendMode | undefined));
+    const masks: number[] = Array.isArray(o.writeMask) ? o.writeMask : f.colors.map((_, i) => (i === rs ? 0xf : (o.writeMask as number | undefined) ?? 0xf));
     const targets: GPUColorTargetState[] = f.colors.map((format, i) => ({ format, blend: blendOf(blends[i]), writeMask: (locs ? locs.includes(i) : i < outs) ? masks[i] : 0 }));
     const a2c = !!o.alphaToCoverage && f.samples > 1;
     const tells = !!this.fs && !!this.effShader.reflect.entries.find((e) => e.name === this.fs)?.overrides.includes(A2C) && !(o.constants && A2C in o.constants);
@@ -1104,7 +1125,7 @@ export class RenderPass implements RunItem {
   // (collect another pass's draws into scratch `_replayDraws`, bundles opened up, filtered by `replayFilter`)
   private collectReplay(src: RenderPass): boolean {
     if (this.replayChecked !== src) {
-      const a = this.formats(), b = src.formats();
+      const a = this.targetFormats(), b = src.targetFormats();
       if (a.samples !== b.samples || a.depth !== b.depth || a.colors.join() !== b.colors.join()) {
         this.kit.warnOnce(`replay:${this.label}`, `${this.label}: replays ${src.label}, whose targets differ (${b.colors.join()}/${b.depth ?? '-'}×${b.samples} vs ${a.colors.join()}/${a.depth ?? '-'}×${a.samples}): nothing drawn`);
         return false;
@@ -1136,8 +1157,23 @@ export class RenderPass implements RunItem {
     if (v instanceof TexView) return { format: v.texture.format, samples: v.texture.samples };
     throw new BindError(`${this.label}: attachment must be a Texture, a TexView or 'screen' (got ${String(v)})`);
   }
+  /** the index of the colour attachment that's the reactive mask (ColorAttachment.reactive: always the last), or -1 */
+  reactiveSlot() {
+    const c = this.opts.color, n = c ? c.length : 0;
+    return n && c![n - 1].reactive ? n - 1 : -1;
+  }
+  /** the pass's targets as its draws see them: `colors` the colour targets they write themselves — the reactive mask
+   *  (ColorAttachment.reactive, the last attachment) left out, so code that picks a shader by how many colour targets
+   *  a pass has is told what it was before the mask, which is given as `reactive` */
   formats() {
-    const colors = (this.opts.color ?? []).map((c) => this.targetFormat(c.target));
+    const f = this.targetFormats(), r = this.reactiveSlot() >= 0;
+    return { colors: r ? f.colors.slice(0, -1) : f.colors, reactive: r ? f.colors[f.colors.length - 1] : undefined, depth: f.depth, depthReadOnly: f.depthReadOnly, samples: f.samples };
+  }
+  /** every attachment's format in order, the reactive mask's too (what a pipeline and a bundle are made for) */
+  targetFormats() {
+    const cs = this.opts.color ?? [];
+    for (let i = 0; i < cs.length - 1; i++) if (cs[i].reactive) this.kit.warnOnce(`reactive-last:${this.label}`, `${this.label}: the reactive attachment must be the last colour attachment (it's at ${i} of ${cs.length}): it's drawn as a plain one`);
+    const colors = cs.map((c) => this.targetFormat(c.target));
     const d = this.opts.depth ? this.targetFormat(this.opts.depth.target) : null;
     return { colors: colors.map((c) => c.format), depth: d?.format, depthReadOnly: !!this.opts.depth?.readOnly, samples: colors[0]?.samples ?? d?.samples ?? 1 };
   }

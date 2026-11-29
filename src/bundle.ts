@@ -48,7 +48,7 @@ class Recorder implements DrawEncoder {
   drawIndexedIndirect(b: GPUBuffer, offset: number) { this.put(8); this.put(b); this.put(offset); this.into?.drawIndexedIndirect(b, offset); }
 }
 
-type Formats = ReturnType<RenderPass['formats']>;
+type Formats = ReturnType<RenderPass['targetFormats']>;
 
 export interface DrawBundleOptions {
   phase?: string;
@@ -150,7 +150,7 @@ export class DrawBundle {
   }
 
   private record() {
-    const k = this.kit, f = this.pass.formats(), view = this.pass.opts.view ?? k.mainView;
+    const k = this.kit, f = this.pass.targetFormats(), view = this.pass.opts.view ?? k.mainView;
     const enc = k.device.createRenderBundleEncoder({
       label: this.label, colorFormats: f.colors, depthStencilFormat: f.depth, sampleCount: f.samples,
       depthReadOnly: f.depthReadOnly, stencilReadOnly: f.depthReadOnly && !!f.depth?.includes('stencil'),

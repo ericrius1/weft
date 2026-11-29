@@ -1,6 +1,7 @@
 import { Ref, deref, RunAction } from './resources';
 import taauShader from '../shaders/taau.wgsl';
 import taauMotionShader from '../shaders/taaumotion.wgsl';
+import taauReactiveShader from '../shaders/taaureactive.wgsl';
 // (4×4 column-major, in doubles)
 function mul4(a, b, out = new Float64Array(16)) {
     const o = new Float64Array(16);
@@ -62,6 +63,10 @@ export class Taau {
         /** (with a motion target) how near a motion texel's distance must be the depth buffer's to be the visible surface's
          *  (relative): a static draw in front of a moving one, at a greater gap than this, is reprojected by the camera */
         motionMatch: 0.02,
+        /** (with a reactive mask) the mask's gain, and the most of this frame it lets in where it's 1: below 1, so the
+         *  jitter's own flicker is still smoothed there (FSR's advice: about 0.9 at most) */
+        reactive: 1,
+        reactiveMax: 0.8,
         /** the scene's exposure (or a function giving it each frame): the blend's tonemap sees what the eye will, so a
          *  night scene's dim values and a day's bright ones are weighed alike */
         exposure: 1,
@@ -119,6 +124,10 @@ export class Taau {
         if (mo && mo.samples !== depth.samples)
             throw new Error(`Taau: the motion target has ${mo.samples} sample(s), the depth ${depth.samples}: give it the scene pass's sample count (it is one of that pass's targets)`);
         this.motion = mo;
+        const rm = opts.reactive ?? null;
+        if (rm && rm.samples > 1)
+            throw new Error(`Taau: the reactive mask has ${rm.samples} samples: give it the single-sample texture that the passes' multisampled mask resolves into`);
+        this.reactive = rm;
         // (a motion target: its own shader file, so an app without one is given the same code as before; read like the
         // depth, its first sample when multisampled)
         const bind = { T: this.u, taauSrc: src, [ms ? 'taauDepthMS' : 'taauDepth']: depth, taauHist: this.hist.read, taauOut: this.hist.write };
@@ -126,8 +135,11 @@ export class Taau {
             bind[mo.samples > 1 ? 'taauMotionMS' : 'taauMotion'] = mo;
         else
             bind.taauVel = opts.velocity ?? k.texture({ label: `${label}.noVelocity`, format: 'rg16float', size: [1, 1], usage: ['sample'] });
-        const entry = mo ? (ms ? 'resolveObjMS' : 'resolveObj') : ms ? 'resolveMS' : 'resolve';
-        this.resolveC = k.compute(mo ? taauMotionShader : taauShader, { label: `${label}.resolve`, entry, view: this.view, enabled: on, threads, bind: bind });
+        if (rm)
+            bind.taauReactive = rm;
+        // (resolve, resolveObj with a motion target; R with a reactive mask; MS reading a multisampled depth)
+        const entry = `resolve${mo ? 'Obj' : ''}${rm ? 'R' : ''}${ms ? 'MS' : ''}`;
+        this.resolveC = k.compute(rm ? taauReactiveShader : mo ? taauMotionShader : taauShader, { label: `${label}.resolve`, entry, view: this.view, enabled: on, threads, bind: bind });
         this.sharpC = this.sharp ? k.compute(taauShader, {
             label: `${label}.sharpen`, entry: 'sharpen', view: this.view, threads, enabled: () => on() && this.params.sharpen > 0,
             bind: { T: this.u, sharpSrc: this.hist.read, sharpOut: this.sharp },
@@ -141,6 +153,8 @@ export class Taau {
     velocity;
     /** the motion target the moving draws write (TaauOptions.motion), or null */
     motion;
+    /** the reactive mask the moving translucent draws write (TaauOptions.reactive), or null */
+    reactive;
     /** drop the history (a camera cut, a teleport): the next frame starts it over */
     cut() { this.dropNext = true; }
     /** the world's origin moved by d this frame (a floating origin: what was at p is drawn at p − d now), so last
@@ -226,7 +240,7 @@ export class Taau {
             jitter: [cam.jitter[0], cam.jitter[1], drop ? 1 : 0, Math.min(1, Math.max(0, P.sharpen))],
             k: [P.feedback, P.clip, P.antiFlicker, P.debug ? 1 : 0],
             o: [this.velocity ? 1 : 0, E > 0 && isFinite(E) ? E : 1, cam.ortho ? 1 : 0, Math.max(0, P.depthReject)],
-            m: [Math.max(0, P.motionMatch), 0, 0, 0],
+            m: [Math.max(0, P.motionMatch), Math.max(0, P.reactive), Math.min(1, Math.max(0, P.reactiveMax)), 0],
             iw: [iPj[3], iPj[7], iPj[11], iPj[15]],
         });
         // (uploaded now: the encoder's commands are submitted after this write)

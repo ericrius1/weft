@@ -92,11 +92,31 @@ function preserveLines(orig: string, replacement: string): string {
   return repLines < origLines ? replacement + '\n'.repeat(origLines - repLines) : replacement;
 }
 
+/** an output added to a fragment entry: zero at `loc`, or (`alpha`) its colour's (@location(0) vec4f) alpha times that
+ *  gain, clamped to 0..1, in every channel (the TAAU's reactive mask, written over the pass's reactive target) */
+export interface ExtraOutput { loc: number; alpha?: number }
+
+/** (a WGSL float literal for a gain) */
+const floatLit = (x: number) => { const s = String(Number.isFinite(x) ? x : 0); return /[.eE]/.test(s) ? s : `${s}.0`; };
+/** (the outputs' tag in generated names: z2 a zero at 2, r3 the alpha at 3, r3_0_5 the alpha at 3 times 0.5) */
+const outTag = (outs: ExtraOutput[]) => outs.map((o) => (o.alpha === undefined ? `z${o.loc}` : `r${o.loc}${o.alpha === 1 ? '' : `_${floatLit(o.alpha).replace(/[^0-9a-z]/gi, '_')}`}`)).join('');
+
 /**
  * Rewrite a WGSL fragment entry point `fsName` so it also outputs `vec4f(0.0)` at `@location(loc)`.
  * Returns the transformed WGSL source string, or `null` if the entry signature cannot be safely wrapped.
  */
 export function wrapFragmentZeroLocation(code: string, fsName: string, loc: number): string | null {
+  return wrapFragmentOutputs(code, fsName, [{ loc }]);
+}
+
+/**
+ * Rewrite a WGSL fragment entry point `fsName` so it also writes `outs` (each a zero, or its colour's alpha times a
+ * gain): the entry's own body becomes a helper the new entry calls. Returns the transformed WGSL source, or `null` if
+ * the entry can't be safely wrapped (it already writes one of those locations, or an alpha is asked of an entry
+ * without a `vec4f` colour at @location(0)).
+ */
+export function wrapFragmentOutputs(code: string, fsName: string, outs: ExtraOutput[]): string | null {
+  if (!outs.length) return null;
   const masked = maskComments(code);
   const re = /@fragment\b/g;
   let m: RegExpExecArray | null;
@@ -156,21 +176,40 @@ export function wrapFragmentZeroLocation(code: string, fsName: string, loc: numb
 
   const retMasked = masked.slice(match.arrowEnd, match.braceStart).trim();
   // WGSL §2.2 forbids identifiers starting with `__`, so generated wrapper symbols use a `weft_z` / `WeftZ` prefix.
-  const helperName = `weft_z${loc}_${fsName}`;
-  const outStructName = `WeftZ${loc}_${fsName}`;
+  const tag = outTag(outs);
+  const helperName = `weft_${tag}_${fsName}`;
+  const outStructName = `Weft${tag[0].toUpperCase()}${tag.slice(1)}_${fsName}`;
+  const isVec4f = (t: string) => /^vec4\s*(f|<\s*f32\s*>)$/.test(t.trim());
+  // (the added outputs' fields and values, given how the colour at @location(0) is reached: null if an alpha is asked
+  // and there's no vec4f colour there)
+  const added = (color: string | null) => {
+    const fields: string[] = [], values: string[] = [];
+    for (const o of outs) {
+      if (o.alpha !== undefined && !color) return null;
+      fields.push(`@location(${o.loc}) w_c${o.loc}: vec4f`);
+      values.push(o.alpha === undefined ? 'vec4f(0.0)' : `vec4f(saturate(${color}.a * ${floatLit(o.alpha)}))`);
+    }
+    return { fields: fields.join(', '), values: values.join(', ') };
+  };
 
   // Case 1: direct `@location(k) Type` return (e.g. `-> @location(0) vec4f`)
   if (retMasked.includes('@')) {
     const locMatch = /@location\s*\(\s*(\d+)\s*\)/.exec(retMasked);
     if (!locMatch) return null;
     const retLoc = Number(locMatch[1]);
-    if (retLoc === loc) return null;
+    if (outs.some((o) => o.loc === retLoc)) return null;
     const retType = stripLeadingAttrs(retMasked);
     if (!retType) return null;
+    const add = added(retLoc === 0 && isVec4f(retType) ? 'w_r' : null);
+    if (!add) return null;
     const newHeader = preserveLines(origHeader, `fn ${helperName}(${strippedParams.join(', ')}) -> ${retType} {`);
-    const wrapper = `\nstruct ${outStructName} { @location(${retLoc}) w_c0: ${retType}, @location(${loc}) w_c${loc}: vec4f }\n`
+    const call = `${helperName}(${argNames.join(', ')})`;
+    const body = add.values.includes('w_r')
+      ? `  let w_r = ${call};\n  return ${outStructName}(w_r, ${add.values});\n`
+      : `  return ${outStructName}(${call}, ${add.values});\n`;
+    const wrapper = `\nstruct ${outStructName} { @location(${retLoc}) w_c0: ${retType}, ${add.fields} }\n`
       + `@fragment fn ${fsName}(${maskedParams}) -> ${outStructName} {\n`
-      + `  return ${outStructName}(${helperName}(${argNames.join(', ')}), vec4f(0.0));\n`
+      + body
       + `}\n`;
     return code.slice(0, match.headerStart) + newHeader + code.slice(match.braceStart + 1) + wrapper;
   }
@@ -187,20 +226,24 @@ export function wrapFragmentZeroLocation(code: string, fsName: string, loc: numb
   const members = splitTopLevel(sBodyMasked, ',;');
   if (!members.length) return null;
   const fieldNames: string[] = [];
+  let color: string | null = null;
   for (const mem of members) {
-    if (new RegExp(`@location\\s*\\(\\s*${loc}\\s*\\)`).test(mem)) return null;
+    for (const o of outs) if (new RegExp(`@location\\s*\\(\\s*${o.loc}\\s*\\)`).test(mem)) return null;
     const clean = stripLeadingAttrs(mem);
     const colon = clean.indexOf(':');
     if (colon < 0) return null;
     const fn = clean.slice(0, colon).trim();
     if (!/^[A-Za-z_]\w*$/.test(fn)) return null;
     fieldNames.push(fn);
+    if (/@location\s*\(\s*0\s*\)/.test(mem) && isVec4f(clean.slice(colon + 1))) color = `w_r.${fn}`;
   }
+  const add = added(color);
+  if (!add) return null;
   const newHeader = preserveLines(origHeader, `fn ${helperName}(${strippedParams.join(', ')}) -> ${structName} {`);
-  const wrapper = `\nstruct ${outStructName} { ${members.join(', ')}, @location(${loc}) w_c${loc}: vec4f }\n`
+  const wrapper = `\nstruct ${outStructName} { ${members.join(', ')}, ${add.fields} }\n`
     + `@fragment fn ${fsName}(${maskedParams}) -> ${outStructName} {\n`
     + `  let w_r = ${helperName}(${argNames.join(', ')});\n`
-    + `  return ${outStructName}(${fieldNames.map((f) => `w_r.${f}`).join(', ')}, vec4f(0.0));\n`
+    + `  return ${outStructName}(${fieldNames.map((f) => `w_r.${f}`).join(', ')}, ${add.values});\n`
     + `}\n`;
   return code.slice(0, match.headerStart) + newHeader + code.slice(match.braceStart + 1) + wrapper;
 }
@@ -209,25 +252,33 @@ const cache = new WeakMap<Shader, Map<string, { version: number; shader: Shader 
 
 /** Return a cached derived `Shader` whose fragment entry `fsName` writes `vec4f(0.0)` to `@location(loc)`. */
 export function shaderWithZeroLocation<S extends Shader>(shader: S, fsName: string, loc: number): S {
+  return shaderWithOutputs(shader, fsName, [{ loc }]);
+}
+
+/** Return a cached derived `Shader` whose fragment entry `fsName` also writes `outs` (wrapFragmentOutputs), with its
+ *  reflection's target locations updated; the shader itself when it can't be wrapped */
+export function shaderWithOutputs<S extends Shader>(shader: S, fsName: string, outs: ExtraOutput[]): S {
   let byKey = cache.get(shader);
   if (!byKey) cache.set(shader, (byKey = new Map()));
-  const key = `${fsName}:${loc}`;
+  const tag = outTag(outs);
+  const key = `${fsName}:${tag}`;
   const hit = byKey.get(key);
   if (hit && hit.version === shader.version) return hit.shader as S;
 
-  const wrappedCode = wrapFragmentZeroLocation(shader.code, fsName, loc);
+  const wrappedCode = wrapFragmentOutputs(shader.code, fsName, outs);
   if (!wrappedCode) return shader;
 
+  const added = outs.map((o) => o.loc);
   const entries = shader.reflect.entries.map((e) => {
     if (e.stage !== 'fragment' || e.name !== fsName) return e;
     const prev = e.targetLocations ?? Array.from({ length: e.targets ?? 1 }, (_, i) => i);
-    const next = prev.includes(loc) ? prev : [...prev, loc].sort((a, b) => a - b);
-    return { ...e, targets: Math.max(e.targets ?? 1, loc + 1), targetLocations: next };
+    const next = [...new Set([...prev, ...added])].sort((a, b) => a - b);
+    return { ...e, targets: Math.max(e.targets ?? 1, ...added.map((l) => l + 1)), targetLocations: next };
   });
 
   const derived = Object.create(shader, {
-    id: { value: `${shader.id}#z${loc}:${fsName}`, enumerable: true },
-    label: { value: `${shader.label}#z${loc}`, enumerable: true },
+    id: { value: `${shader.id}#${tag}:${fsName}`, enumerable: true },
+    label: { value: `${shader.label}#${tag}`, enumerable: true },
     code: { value: wrappedCode, enumerable: true },
     reflect: { value: { ...shader.reflect, entries }, enumerable: true },
     version: { get: () => shader.version, enumerable: true },

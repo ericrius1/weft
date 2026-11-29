@@ -24,7 +24,7 @@ fn taauNearest(z: array<f32, 9>) -> i32 {
   for (var k = 0; k < 9; k++) { z[k] = textureLoad(taauDepth, clamp(ic + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), inDim - 1), 0); }
   let bi = taauNearest(z);
   let mt = clamp(ic + vec2i(bi % 3 - 1, bi / 3 - 1), vec2i(0), vec2i(textureDimensions(taauMotion)) - 1);
-  resolveAtObj(p, outDim, inDim, z, textureLoad(taauMotion, mt, 0));
+  resolveAtObj(p, outDim, inDim, z, textureLoad(taauMotion, mt, 0), 0.0);
 }
 @compute @workgroup_size(8, 8) fn resolveObjMS(@builtin(global_invocation_id) id: vec3u) {
   let outDim = vec2i(textureDimensions(taauOut));
@@ -36,12 +36,12 @@ fn taauNearest(z: array<f32, 9>) -> i32 {
   for (var k = 0; k < 9; k++) { z[k] = textureLoad(taauDepthMS, clamp(ic + vec2i(k % 3 - 1, k / 3 - 1), vec2i(0), inDim - 1), 0); }
   let bi = taauNearest(z);
   let mt = clamp(ic + vec2i(bi % 3 - 1, bi / 3 - 1), vec2i(0), vec2i(textureDimensions(taauMotionMS)) - 1);
-  resolveAtObj(p, outDim, inDim, z, textureLoad(taauMotionMS, mt, 0));
+  resolveAtObj(p, outDim, inDim, z, textureLoad(taauMotionMS, mt, 0), 0.0);
 }
 /** resolveAt, with the motion texel mv (weft/motion) read at the nearest texel round the pixel: where it's the visible
  *  surface's (its distance now the depth's), the history is taken from where that surface was and checked against the
- *  distance it had there, not the camera's guess. Keep in step with resolveAt */
-fn resolveAtObj(p: vec2i, outDim: vec2i, inDim: vec2i, zIn: array<f32, 9>, mv: vec4f) {
+ *  distance it had there, not the camera's guess; react the reactive mask there (0 none). Keep in step with resolveAt */
+fn resolveAtObj(p: vec2i, outDim: vec2i, inDim: vec2i, zIn: array<f32, 9>, mv: vec4f, react: f32) {
   var z = zIn;
   let inF = vec2f(inDim);
   let uv = (vec2f(p) + 0.5) / vec2f(outDim);
@@ -111,6 +111,9 @@ fn resolveAtObj(p: vec2i, outDim: vec2i, inDim: vec2i, zIn: array<f32, 9>, mv: v
   let dNow = select(select(min(cc.w, 6.0e4), cc.z / max(cc.w, 1e-9), ortho), 0.0, sky);
   var dWas = select(select(min(pc.w, 6.0e4), pc.z / max(pc.w, 1e-9), ortho), 0.0, sky);
   var reset = T.jitter.z > 0.5;
+  // (the reactive mask's share of this frame here (taaureactive.wgsl's entries; 0 from the others), up to T.m.z: never
+  // all of it, or the jitter would flicker there)
+  let rx = select(0.0, clamp(react * T.m.y, 0.0, T.m.z), react > 0.0);
   var huv = uv;
   // (a moving draw's own motion, where the surface that wrote it is the one in the depth buffer: a static draw in
   // front of it writes nothing and is reprojected by the camera. The depth test's measure is the camera path's: in
@@ -164,14 +167,18 @@ fn resolveAtObj(p: vec2i, outDim: vec2i, inDim: vec2i, zIn: array<f32, 9>, mv: v
     // (and less history the faster it moves: every reprojection resamples it — a little softer each time)
     let mpx = length((uv - huv) * vec2f(outDim));
     a = 1.0 - (1.0 - a) * exp(-mpx * 0.025);
+    // (and this frame's colour where something translucent that moves by itself was drawn over the pixel — falling
+    // water, spray: marks the history can't follow, since they write no depth and no motion)
+    a = 1.0 - (1.0 - a) * (1.0 - rx);
     let curB = mix(curW, curN, conf * (1.0 - reject / 0.6));
     outT = mix(fromYCoCg(clipped), curB, a);
   }
   var o = itm(max(outT, vec3f(0.0)));
   if (!finite3(o)) { o = vec3f(0.0); }
   if (T.k.w > 0.5) {
-    // (debug: red where the history was dropped, the motion's size in green, blue where a draw's own motion was used)
-    o = select(vec3f(0.0, length((uv - huv) * vec2f(outDim)) * 0.5, select(0.0, 2.0, own)), vec3f(4.0, 0.0, select(0.0, 2.0, own)), reset);
+    // (debug: red where the history was dropped, the motion's size in green, blue where a draw's own motion was used,
+    // the reactive share in magenta)
+    o = select(vec3f(0.0, length((uv - huv) * vec2f(outDim)) * 0.5, select(0.0, 2.0, own)), vec3f(4.0, 0.0, select(0.0, 2.0, own)), reset) + vec3f(2.0, 0.0, 2.0) * rx;
   }
   textureStore(taauOut, p, vec4f(o, dNow));
 }

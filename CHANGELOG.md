@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.28
+
+The TAAU's reactive mask: translucent things that move by themselves stay crisp.
+
+- **A reactive mask (`src/taau.ts`, `shaders/taaureactive.wgsl`)**: `new Taau(kit, hdr, depth, { reactive })` takes a
+  one-sample r8unorm mask at the render size and, where it's set, raises this frame's share of the blend to
+  `1 − (1 − a)(1 − min(mask × params.reactive, params.reactiveMax))` (`reactiveMax` 0.8: some history kept, so the
+  jitter's flicker is still smoothed). The mask is read once per output pixel, the most of the four render texels round
+  it (one gather). Falling water's marks (20–40 m/s), spray and sparks write no depth and so no motion: reprojected by
+  the camera their history trailed them. FSR's reactive mask, in weft. `params.debug` shows its share in magenta.
+- **Draws write it without a shader change (`src/passes.ts`, `src/mrt-optout.ts`)**: `ColorAttachment.reactive` marks
+  a pass's last colour attachment as the mask (a multisampled stand-in resolved into it in an MSAA pass), and
+  `DrawOptions.reactive` (0..1) has the draw write its colour's alpha at `@location(0)` times that there, blended 'over'
+  (1 − Π(1 − a)), wherever the mask sits in that pass: the fragment entry is wrapped as for the G-buffer's opt-out
+  (`wrapFragmentOutputs` / `shaderWithOutputs`, of which `wrapFragmentZeroLocation` is now one case, its code byte for
+  byte as before). Nothing else writes it.
+- **`pass.formats().colors` leaves the mask out** (it's `formats().reactive`; `pass.targetFormats()` has every
+  attachment, for pipelines and bundles), so code that picks a variant by how many colour targets a pass has picks as it
+  did; the G-buffer's zero at 2 isn't given to a pass whose third attachment is the mask.
+- The TAAU's own resolves take the mask as an argument (0 without one): an app without a mask gets a one-time recompile
+  of its resolve and the same picture. World, at Iguazú's and Skógafoss's falls at 1080p on a 5090 (MSAA 4, motion, the
+  mask on the scene, the falls' site pass, the spray's and the mist's): no pass measurably slower (within ±0.05 ms,
+  unlocked).
+
 ## 0.2.27
 
 A phased pass draws in phase order, however its draws arrived.

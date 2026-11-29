@@ -12,12 +12,16 @@
 // The jitter for the next frame is set on the view's camera as the items run, so every pass of a frame sees one jitter
 // (whatever a game does with its camera before kit.run, so long as it leaves `jitter` to this). Moving objects reproject
 // by the camera's motion alone unless given a `motion` target that they write their own motion into (weft/motion):
-// then a followed car, a flown bird, grass in the wind keep their history. Call `cut()` after a camera cut.
+// then a followed car, a flown bird, grass in the wind keep their history. Translucent things that move by themselves
+// (falling water, spray) write no depth and so no motion: given a `reactive` mask that they write their coverage into
+// (DrawOptions.reactive), the history gives way to this frame's colour there, as FSR's reactive mask does. Call `cut()`
+// after a camera cut.
 import type { Kit, View, RunEntry } from './kit';
 import type { Compute } from './passes';
 import { Ref, deref, type Texture, type UniformBuffer, PingPong, RunAction } from './resources';
 import taauShader from '../shaders/taau.wgsl';
 import taauMotionShader from '../shaders/taaumotion.wgsl';
+import taauReactiveShader from '../shaders/taaureactive.wgsl';
 
 export interface TaauOptions {
   /** the output size: 'canvas' (the default) or 'render' (anti-aliasing alone, no upscale) */
@@ -37,6 +41,13 @@ export interface TaauOptions {
    *  had last frame; everywhere else (texels left at 0, or hidden behind a draw that wrote nothing) the camera's motion,
    *  as without. Replaces `velocity` when both are given */
   motion?: Texture;
+  /** a reactive mask (r8unorm — any float format, its red read — at the render size, single-sample: in an MSAA scene a
+   *  multisampled stand-in is the passes' attachment, resolved into this, as the colour is) cleared to 0 each frame by
+   *  the first pass that has it, and marked `reactive: true` as a colour attachment of each pass whose draws write it:
+   *  the draws given `reactive` (DrawOptions) write their coverage over it, wherever it is in the pass. Where it's set
+   *  the history gives way to this frame's colour (params.reactive, params.reactiveMax): what moves by itself and is
+   *  translucent — falling water's marks, spray, sparks — stays crisp instead of trailing its last frames */
+  reactive?: Texture;
   /** a sharpening pass after the resolve (default true; false saves its canvas-size texture — a phone's ~20 MB — for
    *  an app whose final pass sharpens) */
   sharpen?: boolean;
@@ -89,6 +100,10 @@ export class Taau {
     /** (with a motion target) how near a motion texel's distance must be the depth buffer's to be the visible surface's
      *  (relative): a static draw in front of a moving one, at a greater gap than this, is reprojected by the camera */
     motionMatch: 0.02,
+    /** (with a reactive mask) the mask's gain, and the most of this frame it lets in where it's 1: below 1, so the
+     *  jitter's own flicker is still smoothed there (FSR's advice: about 0.9 at most) */
+    reactive: 1,
+    reactiveMax: 0.8,
     /** the scene's exposure (or a function giving it each frame): the blend's tonemap sees what the eye will, so a
      *  night scene's dim values and a day's bright ones are weighed alike */
     exposure: 1 as number | (() => number),
@@ -144,13 +159,18 @@ export class Taau {
     const mo = opts.motion ?? null;
     if (mo && mo.samples !== depth.samples) throw new Error(`Taau: the motion target has ${mo.samples} sample(s), the depth ${depth.samples}: give it the scene pass's sample count (it is one of that pass's targets)`);
     this.motion = mo;
+    const rm = opts.reactive ?? null;
+    if (rm && rm.samples > 1) throw new Error(`Taau: the reactive mask has ${rm.samples} samples: give it the single-sample texture that the passes' multisampled mask resolves into`);
+    this.reactive = rm;
     // (a motion target: its own shader file, so an app without one is given the same code as before; read like the
     // depth, its first sample when multisampled)
     const bind: Record<string, unknown> = { T: this.u, taauSrc: src, [ms ? 'taauDepthMS' : 'taauDepth']: depth, taauHist: this.hist.read, taauOut: this.hist.write };
     if (mo) bind[mo.samples > 1 ? 'taauMotionMS' : 'taauMotion'] = mo;
     else bind.taauVel = opts.velocity ?? k.texture({ label: `${label}.noVelocity`, format: 'rg16float', size: [1, 1], usage: ['sample'] });
-    const entry = mo ? (ms ? 'resolveObjMS' : 'resolveObj') : ms ? 'resolveMS' : 'resolve';
-    this.resolveC = k.compute(mo ? taauMotionShader : taauShader, { label: `${label}.resolve`, entry, view: this.view, enabled: on, threads, bind: bind as never });
+    if (rm) bind.taauReactive = rm;
+    // (resolve, resolveObj with a motion target; R with a reactive mask; MS reading a multisampled depth)
+    const entry = `resolve${mo ? 'Obj' : ''}${rm ? 'R' : ''}${ms ? 'MS' : ''}`;
+    this.resolveC = k.compute(rm ? taauReactiveShader : mo ? taauMotionShader : taauShader, { label: `${label}.resolve`, entry, view: this.view, enabled: on, threads, bind: bind as never });
     this.sharpC = this.sharp ? k.compute(taauShader, {
       label: `${label}.sharpen`, entry: 'sharpen', view: this.view, threads, enabled: () => on() && this.params.sharpen > 0,
       bind: { T: this.u, sharpSrc: this.hist.read, sharpOut: this.sharp },
@@ -164,6 +184,8 @@ export class Taau {
   private velocity: Texture | null;
   /** the motion target the moving draws write (TaauOptions.motion), or null */
   readonly motion: Texture | null;
+  /** the reactive mask the moving translucent draws write (TaauOptions.reactive), or null */
+  readonly reactive: Texture | null;
 
   /** drop the history (a camera cut, a teleport): the next frame starts it over */
   cut() { this.dropNext = true; }
@@ -238,7 +260,7 @@ export class Taau {
       jitter: [cam.jitter[0], cam.jitter[1], drop ? 1 : 0, Math.min(1, Math.max(0, P.sharpen))],
       k: [P.feedback, P.clip, P.antiFlicker, P.debug ? 1 : 0],
       o: [this.velocity ? 1 : 0, E > 0 && isFinite(E) ? E : 1, cam.ortho ? 1 : 0, Math.max(0, P.depthReject)],
-      m: [Math.max(0, P.motionMatch), 0, 0, 0],
+      m: [Math.max(0, P.motionMatch), Math.max(0, P.reactive), Math.min(1, Math.max(0, P.reactiveMax)), 0],
       iw: [iPj[3], iPj[7], iPj[11], iPj[15]],
     });
     // (uploaded now: the encoder's commands are submitted after this write)

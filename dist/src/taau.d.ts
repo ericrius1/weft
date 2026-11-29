@@ -18,6 +18,13 @@ export interface TaauOptions {
      *  had last frame; everywhere else (texels left at 0, or hidden behind a draw that wrote nothing) the camera's motion,
      *  as without. Replaces `velocity` when both are given */
     motion?: Texture;
+    /** a reactive mask (r8unorm — any float format, its red read — at the render size, single-sample: in an MSAA scene a
+     *  multisampled stand-in is the passes' attachment, resolved into this, as the colour is) cleared to 0 each frame by
+     *  the first pass that has it, and marked `reactive: true` as a colour attachment of each pass whose draws write it:
+     *  the draws given `reactive` (DrawOptions) write their coverage over it, wherever it is in the pass. Where it's set
+     *  the history gives way to this frame's colour (params.reactive, params.reactiveMax): what moves by itself and is
+     *  translucent — falling water's marks, spray, sparks — stays crisp instead of trailing its last frames */
+    reactive?: Texture;
     /** a sharpening pass after the resolve (default true; false saves its canvas-size texture — a phone's ~20 MB — for
      *  an app whose final pass sharpens) */
     sharpen?: boolean;
@@ -52,6 +59,10 @@ export declare class Taau {
         /** (with a motion target) how near a motion texel's distance must be the depth buffer's to be the visible surface's
          *  (relative): a static draw in front of a moving one, at a greater gap than this, is reprojected by the camera */
         motionMatch: number;
+        /** (with a reactive mask) the mask's gain, and the most of this frame it lets in where it's 1: below 1, so the
+         *  jitter's own flicker is still smoothed there (FSR's advice: about 0.9 at most) */
+        reactive: number;
+        reactiveMax: number;
         /** the scene's exposure (or a function giving it each frame): the blend's tonemap sees what the eye will, so a
          *  night scene's dim values and a day's bright ones are weighed alike */
         exposure: number | (() => number);
@@ -91,6 +102,8 @@ export declare class Taau {
     private velocity;
     /** the motion target the moving draws write (TaauOptions.motion), or null */
     readonly motion: Texture | null;
+    /** the reactive mask the moving translucent draws write (TaauOptions.reactive), or null */
+    readonly reactive: Texture | null;
     /** drop the history (a camera cut, a teleport): the next frame starts it over */
     cut(): void;
     /** the world's origin moved by d this frame (a floating origin: what was at p is drawn at p − d now), so last

@@ -150,7 +150,7 @@ export class DrawBundle {
         return false;
     }
     record() {
-        const k = this.kit, f = this.pass.formats(), view = this.pass.opts.view ?? k.mainView;
+        const k = this.kit, f = this.pass.targetFormats(), view = this.pass.opts.view ?? k.mainView;
         const enc = k.device.createRenderBundleEncoder({
             label: this.label, colorFormats: f.colors, depthStencilFormat: f.depth, sampleCount: f.samples,
             depthReadOnly: f.depthReadOnly, stencilReadOnly: f.depthReadOnly && !!f.depth?.includes('stencil'),

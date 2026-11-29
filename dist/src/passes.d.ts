@@ -225,6 +225,11 @@ export interface ColorAttachment {
     /** multisample resolve target */
     resolve?: Target;
     store?: boolean;
+    /** this attachment is the TAAU's reactive mask (TaauOptions.reactive: r8unorm, or a multisampled stand-in resolved
+     *  into it, as the colour is). It must be the pass's last colour attachment, and it isn't counted in
+     *  `pass.formats().colors` (given there as `reactive`), so a draw that picks its shader by the number of colour
+     *  targets picks as it did without. Only the draws given `reactive` write it, at whatever location it has */
+    reactive?: boolean;
 }
 export interface DepthAttachment {
     target: Texture | TexView | Ref;
@@ -303,6 +308,13 @@ export interface DrawOptions<S extends Shader = Shader> {
      *  declares `override ALPHA_TO_COVERAGE: bool` is told whether it's on, so it can cut out by alpha (discard) where
      *  it isn't */
     alphaToCoverage?: boolean;
+    /** a translucent thing that moves by itself (falling water, spray, sparks, a flame): its coverage — its colour's alpha
+     *  at @location(0), times this (0..1, 1 the alpha as it is) — is written over the pass's reactive attachment
+     *  (ColorAttachment.reactive; blended 'over', 1 − Π(1 − a), whatever the draw's own blend), so the TAAU lets this
+     *  frame's colour in there instead of a history it can't reproject (it writes no depth, so no motion). The shader is
+     *  wrapped for it as it is for the G-buffer's opt-out; a pass without a reactive attachment draws it as it is. Keep
+     *  it to things that do move: a static translucent draw keeps its anti-aliasing better without */
+    reactive?: number;
     count?: Num;
     instances?: Num;
     first?: Num;
@@ -457,7 +469,20 @@ export declare class RenderPass implements RunItem {
     private _replayDraws;
     private collectReplay;
     private targetFormat;
+    /** the index of the colour attachment that's the reactive mask (ColorAttachment.reactive: always the last), or -1 */
+    reactiveSlot(): number;
+    /** the pass's targets as its draws see them: `colors` the colour targets they write themselves — the reactive mask
+     *  (ColorAttachment.reactive, the last attachment) left out, so code that picks a shader by how many colour targets
+     *  a pass has is told what it was before the mask, which is given as `reactive` */
     formats(): {
+        colors: GPUTextureFormat[];
+        reactive: GPUTextureFormat | undefined;
+        depth: GPUTextureFormat | undefined;
+        depthReadOnly: boolean;
+        samples: number;
+    };
+    /** every attachment's format in order, the reactive mask's too (what a pipeline and a bundle are made for) */
+    targetFormats(): {
         colors: GPUTextureFormat[];
         depth: GPUTextureFormat | undefined;
         depthReadOnly: boolean;
