@@ -225,8 +225,9 @@ export interface RigInput {
   /** a motion capture over the rest by w (clip.ts: a ClipPlayer's pose, a Clip's sample): the body as the clip has it,
    *  fitted to hers (her bones' lengths along its ways, her rest turned onto the actor's), her feet on her ground and
    *  planted where the clip's are down, the hands' goals (`hold`) over its arms by their weights, the head turned toward
-   *  `look` by lookW (0.5). Her face, hair and cloth follow from the body as it ends up */
-  clip?: { pose: ClipPose; w: number; lookW?: number } | null;
+   *  `look` by lookW (0.5), the feet's spread about her middle scaled by `stance` (1: as captured; less for a long robe
+   *  or skirt, which a wide-legged actor's stance splits). Her face, hair and cloth follow from the body as it ends up */
+  clip?: { pose: ClipPose; w: number; lookW?: number; stance?: number } | null;
   /** (Gong Bong) dancing on the spot to the music, over the rest: the pelvis dropped (m: the knees bend under it),
    *  shifted to the left (m), the chest turned (rad, + to the left) and rocked (rad, + forward), rolled (rad, + its
    *  left shoulder down), the head nodded (rad, + down) and tilted (rad, + toward the left shoulder) */
@@ -2739,6 +2740,7 @@ export class HeroRig {
     const LEG = [[13, 14, 15, 16], [17, 18, 19, 20]];
     const legs: { tgt: V3; knee: V3; lt: number; ls: number }[] = [];
     let drop = 0;
+    const st = clamp(C.stance ?? 1, 0.3, 1.5);
     for (let pass = 0; pass < 2; pass++) {
       setPelvis(drop);
       legs.length = 0;
@@ -2748,6 +2750,11 @@ export class HeroRig {
         const lt = this.len[bi['thigh' + T]], ls = this.len[bi['shin' + T]];
         const hip = this.skinPoint(bi.pelvis, B[bi['thigh' + T]].head);
         const knee = add(hip, scale(dirW(kt), lt)), raw = add(knee, scale(dirW(ks), ls));
+        // (the feet's spread about the middle scaled, across her facing)
+        if (st !== 1) {
+          const mid = this.skinPoint(bi.pelvis, sk.pelvis), lat = (raw[0] - mid[0]) * left[0] + (raw[2] - mid[2]) * left[2];
+          raw[0] += left[0] * lat * (st - 1); raw[2] += left[2] * lat * (st - 1);
+        }
         const tgt: V3 = [raw[0], I.ground(raw[0], raw[2]) + sk['ankle' + T][1] + Math.max(P.lift[s], -0.02) * Lt, raw[2]];
         if (pass === 1) {
           const F = this.clipFoot[s], c = P.contact[s];

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.2
+
+Against 0.8.1. `RigInput.clip.stance` (default 1): the clip's feet's spread about the body's middle, across its facing,
+scaled (World's troupe: 0.7 for long robes and skirts, which a wide-legged actor's stance split between the legs). The
+plants, the knees and the hips' drop follow the narrowed feet. Additive; a clip without it plays as before.
+
 ## 0.8.1
 
 Against 0.8.0. The clip pass keeps a low hand outside the hips and what hangs from them (`rig.ts`), as the rig's own free
