@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+Against 0.8.2. The motion capture layer is taken out again: `clip.ts` (`parseBVH`, `clipFromBVH`, `Clip`, `ClipPose`, `mixPose`, `ClipPlayer`, `packClips`/`unpackClips`, the CMU and Mixamo bone maps) and `HeroRig`'s clip pass (`RigInput.clip`, `swapArmState`'s clip slot). Played on World's Alcatraz troupe it read no better than the procedural acting, so the rig is back to 0.7.7's code exactly. Breaking only for code that used `@ericrius1/cast/clip` or `RigInput.clip` (nothing does).
+
 ## 0.8.2
 
 Against 0.8.1. `RigInput.clip.stance` (default 1): the clip's feet's spread about the body's middle, across its facing,
