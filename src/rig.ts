@@ -2828,7 +2828,16 @@ export class HeroRig {
       const ci = bi['clav' + T], hb = bi['hand' + T];
       const shoulder = add(this.skinPoint(chB, B[ci].head), scale(dirW(k0), this.len[ci]));
       const elbow = add(shoulder, scale(dirW(k0 + 1), this.len[bi['uarm' + T]]));
-      const wrist = add(elbow, scale(dirW(k0 + 2), this.len[bi['farm' + T]]));
+      let wrist = add(elbow, scale(dirW(k0 + 2), this.len[bi['farm' + T]]));
+      // (a hand low by the body kept outside the hips and what hangs from them, as her own free hands are: an actor's
+      // hand on his hip went into a wide robe's skirt; faded in below the chest, never pulled in from outside)
+      const wl = frL(ch, wrist), sc = this.s;
+      const rx = Math.max(0.16 * sc, this.fit.shW * 1.05), rz = 0.15 * sc, ex = Math.hypot(wl[0] / rx, wl[2] / rz);
+      const below = smoothstep(0.1 * sc, -0.08 * sc, wl[1]);
+      if (ex < 1 && below > 0.001) {
+        const ox = ex > 1e-4 ? (wl[0] / rx / ex) * rx : side * rx, oz = ex > 1e-4 ? (wl[2] / rz / ex) * rz : 0;
+        wrist = frW(ch, [lerp(wl[0], ox, below), wl[1], lerp(wl[2], oz, below)]);
+      }
       const h = dirW(k0 + 3), t = norm(rej(upW(k0 + 3, hb), h)), hl = this.len[hb];
       const sw = norm(sub(wrist, shoulder)), ew = rej(sub(elbow, shoulder), sw);
       let goal: HandGoal = {
