@@ -38,7 +38,6 @@ import { Face, fromLegacy, toLegacy, blank, type FaceState } from './face.js';
 import type { BodyGoal, BodyPose, BodyModel, BodyState } from './body/solve.js';
 import { HandModel, HandSolve, handAsk, solveHand, hpOf, priorLetGo, HP_ARCH, HAND_N, type HandAsk } from './fingers.js';
 import { KEYS_PRIOR } from './body/handprior.js';
-import { CLIP_BONES, qmul, qrot, qbetween, type ClipPose, type Q } from './clip.js';
 
 type Fr = { o: V3; x: V3; y: V3; z: V3 };
 const frW = (f: Fr, l: V3): V3 => [f.o[0] + f.x[0] * l[0] + f.y[0] * l[1] + f.z[0] * l[2], f.o[1] + f.x[1] * l[0] + f.y[1] * l[1] + f.z[1] * l[2], f.o[2] + f.x[2] * l[0] + f.y[2] * l[1] + f.z[2] * l[2]];
@@ -222,12 +221,6 @@ export interface RigInput {
   /** a body posed whole by another solver and blended over her own by w (yoga, play/yoga: a Pose solved on her skeleton
    *  by aang/rig.ts): its bones (her face, hair and cloth are then hers, from the blend) and where she looks */
   posed?: { bones: Float32Array; w: number; look: V3 | null } | null;
-  /** a motion capture over the rest by w (clip.ts: a ClipPlayer's pose, a Clip's sample): the body as the clip has it,
-   *  fitted to hers (her bones' lengths along its ways, her rest turned onto the actor's), her feet on her ground and
-   *  planted where the clip's are down, the hands' goals (`hold`) over its arms by their weights, the head turned toward
-   *  `look` by lookW (0.5), the feet's spread about her middle scaled by `stance` (1: as captured; less for a long robe
-   *  or skirt, which a wide-legged actor's stance splits). Her face, hair and cloth follow from the body as it ends up */
-  clip?: { pose: ClipPose; w: number; lookW?: number; stance?: number } | null;
   /** (Gong Bong) dancing on the spot to the music, over the rest: the pelvis dropped (m: the knees bend under it),
    *  shifted to the left (m), the chest turned (rad, + to the left) and rocked (rad, + forward), rolled (rad, + its
    *  left shoulder down), the head nodded (rad, + down) and tilted (rad, + toward the left shoulder) */
@@ -936,15 +929,6 @@ export class HeroRig {
   private bodyNormal: Float32Array | null = null;
   /** the arms' own state while the body poses them (their springs, swivels and turns kept apart from the rest's) */
   private bodyArm: { tw: number[]; sw: (V3 | null)[]; swv: number[]; psi: number[]; tips: number[][]; fd: V3[] } | null = null;
-  /** a clip's (RigInput.clip): its weight last frame, its arms' own state, her rest turned onto each clip's actor's
-   *  (per clip), each foot's plant (where it went down, its way then, how far it's held there), the hips' drop to
-   *  reach the ground, the head's turn toward the look */
-  private clipWas = 0;
-  private clipArm: HeroRig['bodyArm'] = null;
-  private clipNormal: Float32Array | null = null;
-  private clipSwing = new WeakMap<Float32Array, Q[]>();
-  private clipFoot = [0, 1].map(() => ({ at: null as V3 | null, last: null as V3 | null, dir: null as V3 | null, k: 0, ankle: null as V3 | null }));
-  private clipLook = [0, 0];
   /** each finger's curl toward its target (smoothed: a finger presses quickly and lifts a touch slower) */
   private tipsW: number[][] = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]];
   /** the hands as hands (fingers.ts: null for a body whose fingers aren't three bones each), their solves carried frame
@@ -1272,7 +1256,6 @@ export class HeroRig {
     this.graceSpeed = from.graceSpeed; this.graceT = from.graceT; this.chainAcc = 0;
     // (a body pose's own arm state left behind: this body isn't in one)
     this.bodyWas = 0; this.bodyArm = null; this.bodyS?.reset();
-    this.clipWas = 0; this.clipArm = null;
     this.lastPos = v3(pos);
     this.first = false;
   }
@@ -2603,20 +2586,15 @@ export class HeroRig {
     const fl = I.flip ?? 0;
     if (fl > 0) this.leanBody(scale(add(this.J.pelvis, this.J.chest), 0.5), fwd, left, 2 * Math.PI * fl - Math.sin(2 * Math.PI * fl), 0, 0);
     this.bodyWas = bw;
-    // ---- a motion capture over the rest (clip.ts), fitted to her body, blended in and out by its weight
-    const cw = I.clip && I.clip.w > 0.001 && bw < 0.999 ? Math.min(1, I.clip.w) * (1 - bw) : 0;
-    if (cw > 0) this.clipPass(I, I.clip!, cw, dt);
-    else if (this.clipWas > 0) this.clipRelease(I);
-    this.clipWas = cw;
     // ---- a posed body over hers (yoga): its bones blended in, the joints others read taken from the blend
     const pz = I.posed && I.posed.w > 0.001 ? I.posed : null;
     if (pz) this.blendPosed(pz.bones, Math.min(1, pz.w));
     let lookAt = bw > 0 && I.body!.goal.look ? lerp3(lookW, I.body!.goal.look, bw) : lookW;
     if (pz?.look) lookAt = lerp3(lookAt, pz.look, smoothstep(0, 1, pz.w));
-    this.rigFace(dt, lookAt, bendK * (1 - bw) * (1 - cw) * (1 - Math.min(1, pz?.w ?? 0)), mode);
+    this.rigFace(dt, lookAt, bendK * (1 - bw) * (1 - Math.min(1, pz?.w ?? 0)), mode);
     this.graceSpeed = len(I.vel);
     this.graceT += dt;
-    this.posedW = Math.max(bw, cw, pz ? Math.min(1, pz.w) : 0);
+    this.posedW = Math.max(bw, pz ? Math.min(1, pz.w) : 0);
     // (the hips' hanging frame, from the body as it ended up: the clothes under the hips and the chains hang from it)
     this.hangK = poseHang(this.asset, this.bones, dt);
     this.rigChains(dt, I, disp, mk);
@@ -2706,191 +2684,8 @@ export class HeroRig {
     }
     this.bodyS?.reset();
   }
-  /** a motion capture's pose (clip.ts) fitted to her body: each bone along the clip's way at her own length, turned as
-   *  the actor's is from his rest (hers turned onto his first, bone by bone), the hips at the clip's height for her legs,
-   *  each foot on her ground at the clip's lift and held where it went down while the clip's foot is down, the knees
-   *  bent to reach, the hips let down if a leg can't; the arms through her own arm (its fit, its fingers) to the clip's
-   *  wrists and elbows, the hands' goals (`hold`) over them by their weights; the head turned toward the look */
-  private clipPass(I: RigInput, C: NonNullable<RigInput['clip']>, w: number, dt: number) {
-    const P = C.pose, bi = this.bi, B = this.B, sk = this.sk;
-    const normal = w < 0.999 ? (this.clipNormal ??= new Float32Array(this.bones.length)) : null;
-    if (normal) normal.set(this.bones);
-    const fresh = this.first || this.clipWas <= 0;
-    const fwd: V3 = [-Math.sin(I.yaw), 0, -Math.cos(I.yaw)], left: V3 = [-Math.cos(I.yaw), 0, Math.sin(I.yaw)];
-    const BF: Fr = { o: I.pos, x: left, y: [0, 1, 0], z: fwd };
-    // (her rest onto the actor's: each bone's least turn from her way at rest to his)
-    let S = this.clipSwing.get(P.rest);
-    if (!S) {
-      S = CLIP_BONES.map((n, k) => qbetween(this.bind[bi[n]].z, norm([P.rest[k * 3], P.rest[k * 3 + 1], P.rest[k * 3 + 2]])));
-      this.clipSwing.set(P.rest, S);
-    }
-    const SS = S;
-    const qk = (k: number): Q => [P.rot[k * 4], P.rot[k * 4 + 1], P.rot[k * 4 + 2], P.rot[k * 4 + 3]];
-    const dirW = (k: number): V3 => norm(frD(BF, [P.dir[k * 3], P.dir[k * 3 + 1], P.dir[k * 3 + 2]]));
-    const upW = (k: number, i: number): V3 => frD(BF, qrot(qmul(qk(k), SS[k]), this.bind[i].y));
-    const place = (k: number, i: number, head: V3, d = dirW(k), up = upW(k, i)): V3 => {
-      const tail = add(head, scale(d, this.len[i]));
-      this.setBone(i, head, tail, up);
-      return tail;
-    };
-    const Lt = (this.len[bi.thighL] + this.len[bi.shinL] + this.len[bi.thighR] + this.len[bi.shinR]) / 2;
-    const pelAt = (drop: number) => frW(BF, [P.root[0] * Lt, (sk.pelvis[1] * P.root[1]) / Math.max(P.hipH, 0.1) - drop, P.root[2] * Lt]);
-    const setPelvis = (drop: number) => { const h = pelAt(drop); this.setBone(bi.pelvis, h, add(h, scale(dirW(0), this.len[bi.pelvis])), upW(0, bi.pelvis)); };
-    // ---- the legs: each foot on her ground at the clip's lift, planted while the clip's is down
-    const LEG = [[13, 14, 15, 16], [17, 18, 19, 20]];
-    const legs: { tgt: V3; knee: V3; lt: number; ls: number }[] = [];
-    let drop = 0;
-    const st = clamp(C.stance ?? 1, 0.3, 1.5);
-    for (let pass = 0; pass < 2; pass++) {
-      setPelvis(drop);
-      legs.length = 0;
-      let need = 0;
-      for (let s = 0; s < 2; s++) {
-        const T = s === 0 ? 'L' : 'R', [kt, ks] = LEG[s];
-        const lt = this.len[bi['thigh' + T]], ls = this.len[bi['shin' + T]];
-        const hip = this.skinPoint(bi.pelvis, B[bi['thigh' + T]].head);
-        const knee = add(hip, scale(dirW(kt), lt)), raw = add(knee, scale(dirW(ks), ls));
-        // (the feet's spread about the middle scaled, across her facing)
-        if (st !== 1) {
-          const mid = this.skinPoint(bi.pelvis, sk.pelvis), lat = (raw[0] - mid[0]) * left[0] + (raw[2] - mid[2]) * left[2];
-          raw[0] += left[0] * lat * (st - 1); raw[2] += left[2] * lat * (st - 1);
-        }
-        const tgt: V3 = [raw[0], I.ground(raw[0], raw[2]) + sk['ankle' + T][1] + Math.max(P.lift[s], -0.02) * Lt, raw[2]];
-        if (pass === 1) {
-          const F = this.clipFoot[s], c = P.contact[s];
-          if (fresh) { F.at = null; F.last = null; F.k = 0; }
-          if (F.at && (c < 0.35 || Math.hypot(F.at[0] - tgt[0], F.at[2] - tgt[2]) > 0.35 * Lt)) { F.last = F.at; F.at = null; }
-          if (!F.at && c > 0.6) { F.at = [...tgt] as V3; F.dir = dirW(LEG[s][2]); }
-          F.k = fresh ? (F.at ? 1 : 0) : damp(F.k, F.at ? 1 : 0, 14, dt);
-          const lock = F.at ?? F.last;
-          if (lock && F.k > 0.001) { tgt[0] = lerp(tgt[0], lock[0], F.k); tgt[2] = lerp(tgt[2], lock[2], F.k); }
-        }
-        need = Math.max(need, len(sub(tgt, hip)) - (lt + ls) * 0.996);
-        legs.push({ tgt, knee, lt, ls });
-      }
-      if (pass === 0) drop = Math.max(0, need);
-      else if (need > 0) { drop += need; setPelvis(drop); }
-    }
-    for (let s = 0; s < 2; s++) {
-      const T = s === 0 ? 'L' : 'R', [kt, , kf, kx] = LEG[s], L = legs[s];
-      const hip = this.skinPoint(bi.pelvis, B[bi['thigh' + T]].head);
-      const v = sub(L.tgt, hip), dl = len(v), n = scale(v, 1 / (dl || 1));
-      const d = clamp(dl, Math.abs(L.lt - L.ls) + 1e-4, L.lt + L.ls - 1e-4);
-      const x = (L.lt * L.lt - L.ls * L.ls + d * d) / (2 * d), y = Math.sqrt(Math.max(0, L.lt * L.lt - x * x));
-      // (the knee the clip's way, or the thigh's front where the clip's leg is straight)
-      let pole = add(rej(sub(L.knee, hip), n), scale(frD(BF, qrot(qk(kt), [0, 0, 1])), 0.03 * Lt));
-      pole = len(rej(pole, n)) > 1e-5 ? norm(rej(pole, n)) : norm(rej(fwd, n));
-      const ankle = add(hip, scale(n, d)), knee = add(hip, add(scale(n, x), scale(pole, y)));
-      const [kUp, sUp] = legUps(norm(sub(knee, hip)), norm(sub(ankle, knee)), sub(ankle, hip), pole);
-      this.setBone(bi['thigh' + T], hip, knee, kUp);
-      this.setBone(bi['shin' + T], knee, ankle, sUp);
-      const F = this.clipFoot[s];
-      let fd = dirW(kf);
-      if (F.dir && F.k > 0.001) fd = norm(lerp3(fd, F.dir, F.k));
-      const fb = bi['foot' + T], tb = bi['toe' + T];
-      let ball = add(ankle, scale(fd, this.len[fb]));
-      const gb = I.ground(ball[0], ball[2]) + B[fb].tail[1];
-      if (ball[1] < gb || F.k > 0.001) {
-        const want = ball[1] < gb ? gb : lerp(ball[1], Math.max(gb, ball[1] - 0.02 * Lt), F.k);
-        ball = add(ankle, scale(norm([ball[0] - ankle[0], want - ankle[1], ball[2] - ankle[2]]), this.len[fb]));
-      }
-      this.setBone(fb, ankle, ball, upW(kf, fb));
-      let td = dirW(kx);
-      const tip = add(ball, scale(td, this.len[tb])), gt = I.ground(tip[0], tip[2]) + B[tb].tail[1];
-      if (tip[1] < gt) td = norm([tip[0] - ball[0], gt - ball[1], tip[2] - ball[2]]);
-      place(kx, tb, ball, td);
-      F.ankle = ankle;
-    }
-    // ---- the trunk and the head (turned toward the look: a little by the neck, the rest by the head)
-    place(1, bi.spine, this.skinPoint(bi.pelvis, B[bi.spine].head));
-    place(2, bi.chest, this.skinPoint(bi.spine, B[bi.chest].head));
-    let nd = dirW(3), nu = upW(3, bi.neck), hd = dirW(4), hu = upW(4, bi.head);
-    const look = I.look, lw = look ? clamp(C.lookW ?? 0.5, 0, 1) : 0;
-    let yawE = 0, pitE = 0;
-    const hf = frD(BF, qrot(qk(4), [0, 0, 1]));
-    if (lw > 0.001) {
-      const eye = this.skinPoint(bi.chest, B[bi.neck].head), to = norm(sub(look!, eye));
-      yawE = clamp(angDiff(Math.atan2(hf[0], hf[2]), Math.atan2(to[0], to[2])), -1.1, 1.1) * lw;
-      pitE = clamp(Math.asin(clamp(to[1], -1, 1)) - Math.asin(clamp(hf[1], -1, 1)), -0.5, 0.5) * lw;
-    }
-    if (fresh) { this.clipLook[0] = yawE; this.clipLook[1] = pitE; }
-    this.clipLook[0] = damp(this.clipLook[0], yawE, 5, dt); this.clipLook[1] = damp(this.clipLook[1], pitE, 5, dt);
-    const [ya, pa] = this.clipLook;
-    if (Math.abs(ya) + Math.abs(pa) > 1e-4) {
-      const hh = norm([hf[0], 0, hf[2]]);
-      const turn = (v: V3, f: number): V3 => {
-        const r = rotateAxis(v, [0, 1, 0], ya * f);
-        return rotateAxis(r, norm(cross(rotateAxis(hh, [0, 1, 0], ya * f), [0, 1, 0])), pa * f);
-      };
-      nd = turn(nd, 0.4); nu = turn(nu, 0.4); hd = turn(hd, 1); hu = turn(hu, 1);
-    }
-    place(3, bi.neck, this.skinPoint(bi.chest, B[bi.neck].head), nd, nu);
-    place(4, bi.head, this.skinPoint(bi.neck, B[bi.head].head), hd, hu);
-    // ---- the arms: her own arm to the clip's wrist and elbow, a hand's goal over them by its weight
-    this.swapArmState(true);
-    const chB = bi.chest;
-    const ch: Fr = { o: this.skinPoint(chB, sk.chestBase), x: norm(this.skinDir(chB, [1, 0, 0])), y: norm(this.skinDir(chB, [0, 1, 0])), z: norm(this.skinDir(chB, [0, 0, 1])) };
-    for (const side of [1, -1]) {
-      const i = side > 0 ? 0 : 1, T = side > 0 ? 'L' : 'R', k0 = side > 0 ? 5 : 9;
-      const ci = bi['clav' + T], hb = bi['hand' + T];
-      const shoulder = add(this.skinPoint(chB, B[ci].head), scale(dirW(k0), this.len[ci]));
-      const elbow = add(shoulder, scale(dirW(k0 + 1), this.len[bi['uarm' + T]]));
-      let wrist = add(elbow, scale(dirW(k0 + 2), this.len[bi['farm' + T]]));
-      // (a hand low by the body kept outside the hips and what hangs from them, as her own free hands are: an actor's
-      // hand on his hip went into a wide robe's skirt; faded in below the chest, never pulled in from outside)
-      const wl = frL(ch, wrist), sc = this.s;
-      const rx = Math.max(0.16 * sc, this.fit.shW * 1.05), rz = 0.15 * sc, ex = Math.hypot(wl[0] / rx, wl[2] / rz);
-      const below = smoothstep(0.1 * sc, -0.08 * sc, wl[1]);
-      if (ex < 1 && below > 0.001) {
-        const ox = ex > 1e-4 ? (wl[0] / rx / ex) * rx : side * rx, oz = ex > 1e-4 ? (wl[2] / rz / ex) * rz : 0;
-        wrist = frW(ch, [lerp(wl[0], ox, below), wl[1], lerp(wl[2], oz, below)]);
-      }
-      const h = dirW(k0 + 3), t = norm(rej(upW(k0 + 3, hb), h)), hl = this.len[hb];
-      const sw = norm(sub(wrist, shoulder)), ew = rej(sub(elbow, shoulder), sw);
-      let goal: HandGoal = {
-        palm: add(wrist, scale(h, hl * 0.55)), fwd: h, down: scale(cross(h, t), side), tips: [null, null, null, null, null],
-        curl: 0.32, loose: true, elbow: len(ew) > 1e-4 ? norm(ew) : undefined, elbowW: 2,
-      };
-      let target = wrist;
-      const held = I.hold?.hands[i] ?? null, hw = held ? ease(clamp(I.hold!.w[i] ?? 0, 0, 1)) : 0;
-      if (held && hw > 0.001) {
-        const wristH = held.knuckles ? sub(held.knuckles, scale(held.fwd, this.knuckleLen(T))) : sub(held.palm, scale(held.fwd, hl * 0.55));
-        target = lerp3(wrist, wristH, hw);
-        goal = hw >= 0.999 ? held : {
-          ...(hw < 0.5 ? goal : held), palm: lerp3(goal.palm, held.palm, hw), fwd: norm(lerp3(goal.fwd, held.fwd, hw)), down: norm(lerp3(goal.down, held.down, hw)),
-          curl: lerp(goal.curl!, held.curl ?? 0.55, hw), elbow: held.elbow ? norm(lerp3(goal.elbow ?? held.elbow, held.elbow, hw)) : goal.elbow,
-          exact: hw > 0.5 && held.exact, knuckles: undefined,
-        };
-      }
-      this.armIK(side, T, ch, ch, side > 0 ? sk.clavL : sk.clavR, side > 0 ? sk.shoulderL : sk.shoulderR, target, 0, goal.curl ?? 0.4, goal.grip ?? 0, goal.down, 1, goal, 1, dt);
-    }
-    const stat = this.armStat.map((a) => ({ ...a }));
-    this.swapArmState(true);
-    if (w >= 0.5) this.armStat.forEach((a, i) => Object.assign(a, stat[i]));
-    // over the rest by w (each bone's dual quaternion blended: rigid, no shrinking at the joints)
-    if (normal) {
-      const skip = this.chainBones();
-      for (let i = 0; i < this.nBones; i++) {
-        if (skip.has(i)) continue;
-        const k = i * 16;
-        matToDQ(normal, k, this.dqA, 0); matToDQ(this.bones, k, this.dqB, 0);
-        dqMixToMat(this.dqA, this.dqB, w, this.bones, k);
-      }
-    }
-    this.jointsFromBones();
-  }
-  /** the clip let go: the gait's feet planted where the clip's last were */
-  private clipRelease(I: RigInput) {
-    for (let i = 0; i < 2; i++) {
-      const f = this.feet[i], a = this.clipFoot[i].ankle;
-      this.clipFoot[i].at = null; this.clipFoot[i].last = null; this.clipFoot[i].k = 0;
-      if (!f || !a || this.clipWas < 0.5) continue;
-      f.p = [a[0], I.ground(a[0], a[2]), a[2]]; f.planted = true; f.air = false; f.t = 1;
-    }
-  }
-  private swapArmState(clip = false) {
-    const fresh = () => ({ tw: [0, 0], sw: [null, null], swv: [0, 0], psi: [0, 0], tips: [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]], fd: [[0, 0, 1], [0, 0, 1]] as V3[] });
-    const A = clip ? (this.clipArm ??= fresh()) : (this.bodyArm ??= fresh());
+  private swapArmState() {
+    const A = this.bodyArm ??= { tw: [0, 0], sw: [null, null], swv: [0, 0], psi: [0, 0], tips: [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]], fd: [[0, 0, 1], [0, 0, 1]] };
     [A.tw, this.twPrev] = [this.twPrev, A.tw];
     [A.sw, this.swPrev] = [this.swPrev, A.sw];
     [A.swv, this.swVel] = [this.swVel, A.swv];
