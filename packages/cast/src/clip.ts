@@ -299,18 +299,21 @@ export function clipFromBVH(text: string, o: ClipOpts = {}): Clip {
   }
   const sig = (o.settle ?? 0.6) / b.dt;
   const yawS = o.settle === 0 ? yaw.map(() => yaw[0]) : gauss(yaw, sig), cxS = o.settle === 0 ? cx.map(() => cx[0]) : gauss(cx, sig), czS = o.settle === 0 ? cz.map(() => cz[0]) : gauss(cz, sig);
-  // (a foot is down when it's near the floor and hardly moving; eased over a tenth of a second)
+  // (each ankle's height over the floor standing on it: low in the clip, a foot is mostly down — the capture's own, not
+  // the rest's, whose foot may be pitched — and a foot is down when it's near that and hardly moving, eased over a
+  // tenth of a second)
+  const flat = [0, 1].map((s) => { const h = P.map((x) => (x[ankle[s]][1] - floor) / Ls).sort((x, y) => x - y); return h[Math.floor(h.length * 0.1)]; });
   const down = [new Float64Array(src), new Float64Array(src)];
   for (let i = 0; i < src; i++) for (let s = 0; s < 2; s++) {
     const a = P[i][ankle[s]], q = P[Math.min(i + 1, src - 1)][ankle[s]], p = P[Math.max(i - 1, 0)][ankle[s]];
     const v = len(sub(q, p)) / (b.dt * (Math.min(i + 1, src - 1) - Math.max(i - 1, 0) || 1)) / Ls;
-    const lift = (a[1] - floor) / Ls - (rest.pos[ankle[s]][1] - restFloor) / Ls;
+    const lift = (a[1] - floor) / Ls - flat[s];
     down[s][i] = (1 - smoothstep(0.04, 0.1, lift)) * (1 - smoothstep(0.25, 0.7, v));
   }
   const downS = down.map((d) => gauss(d, 0.04 / b.dt));
   const len0 = (src - 1) * b.dt / speed, n = Math.max(2, Math.round(len0 * fps) + 1);
   const C = new Clip(o.name ?? 'clip', fps, n, o.loop ?? false, o.blend ?? 0.5);
-  C.ankleH = ((rest.pos[ankle[0]][1] + rest.pos[ankle[1]][1]) / 2 - restFloor) / Ls;
+  C.ankleH = (flat[0] + flat[1]) / 2;
   // (the hips' height standing straight: over the hip joints, a leg, an ankle — the rest's own legs may be splayed)
   C.hipH = (rest.pos[hips][1] - (rest.pos[hipJ[0]][1] + rest.pos[hipJ[1]][1]) / 2) / Ls + 1 + C.ankleH;
   seg.forEach(([a, z], k) => { const d = norm(sub(rest.pos[z], rest.pos[a])); C.rest.set(d, k * 3); });
@@ -331,7 +334,7 @@ export function clipFromBVH(text: string, o: ClipOpts = {}): Clip {
     const hp = qrot(H, [Pi[hips][0] - cxS[i], 0, Pi[hips][2] - czS[i]]);
     C.root.set([hp[0] / Ls, (Pi[hips][1] - floor) / Ls, hp[2] / Ls], fi * 3);
     for (let s = 0; s < 2; s++) {
-      C.lift[fi * 2 + s] = (Pi[ankle[s]][1] - floor) / Ls - C.ankleH;
+      C.lift[fi * 2 + s] = (Pi[ankle[s]][1] - floor) / Ls - flat[s];
       C.contact[fi * 2 + s] = clamp(downS[s][i], 0, 1);
     }
     const tr = qrot(qaxis([0, 1, 0], -y0), [cxS[i] - c0[0], 0, czS[i] - c0[2]]);

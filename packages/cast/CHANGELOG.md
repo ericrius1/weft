@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.8.0
+
+Against 0.7.7. Motion capture: real actors' movement played on any person's body, fitted to it, under the rig's own
+hands, face, hair and cloth. New module `clip`, new `RigInput.clip`; nothing else changes (a rig given no clip is posed
+exactly as before).
+
+- **`clip.ts` (`@ericrius1/cast/clip`)**: `parseBVH` and `clipFromBVH(text, { from, to, fps, loop, blend, settle, speed,
+  map })` read a capture into a clip that knows nothing of its actor: each of the body's 21 bones as its way and its turn
+  from the actor's rest, in the frame of his own facing, the hips' height over the floor, each ankle's lift over its own
+  planted height and whether that foot is down (near the floor and still, eased). The CMU library's skeleton and
+  Mixamo's are known by their joints' names (`CMU_MAP`, `MIXAMO_MAP`); any other takes a `BoneMap`. "In place" by
+  default: the slow drift and turning are taken out over `settle` s (kept in `travel` for root motion). `Clip.sample(t)`
+  (a loop's end crossfaded into its start), `mixPose`, `ClipPlayer` (`play(clip, { at, fade, speed })`, crossfades),
+  `packClips`/`unpackClips` (many clips in one file, ~8 kB a second at 30 frames).
+- **The rig's clip pass (`rig.ts`, `RigInput.clip: { pose, w, lookW }`)**: the body as the clip has it, fitted to hers:
+  each bone along the clip's way at her own length, her rest turned onto the actor's bone by bone (an A-pose body plays
+  a T-pose capture), the hips at the clip's height for her legs and let down where a leg can't reach, each foot on her
+  `ground` at the clip's lift and held where it went down while the clip's foot is down (two-bone legs, the knee the
+  clip's way), the toes kept off the ground; the arms through her own arm fit and fingers to the clip's wrists and
+  elbows, `hold`'s goals over them by their weights (a lantern carried while the body acts); the head turned toward the
+  look by `lookW`. Blended over the rest by `w` (dual quaternions), the gait's feet planted where the clip's were when it
+  lets go; the face's bend and the cloth's drape follow it as they do a solved body's.
+- Measured in World (Aang, Katara, Iroh; CMU takes 18_08, 19_08, 137_23, 137_41, 40_10): planted feet within 3 mm of
+  the ground over whole clips, no NaN; a clip's pass about the cost of the body solver's arms.
+
 ## 0.7.7
 
 Against 0.7.6. `solveBody` carries its warm start through a ride's turn, not only its move. Zero public API changes.

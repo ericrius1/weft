@@ -562,6 +562,12 @@ In the vertex shader: `#include "weft/skin"`, declare `DQ: array<vec4f>` (two pe
 cast's README lists every module (face, speech, garments, strands, strokes, the body solver, performers), and its
 MIGRATION.md explains how a project replaces its local copy.
 
+Motion capture (`@ericrius1/cast/clip`, cast 0.8.0): `clipFromBVH(text, { from, to, loop })` reads a BVH (the CMU
+library's or Mixamo's skeleton, or pass a `BoneMap`) into a clip that knows nothing of its actor; `rig.update({ ...,
+clip: { pose: player.update(dt), w, lookW } })` plays it on any person's body, fitted to it: bone lengths, rest
+pose (A or T), feet planted on your `ground`, the hips let down to reach. `hold`'s hand goals go over the clip's arms
+by their weights, so a prop stays in the hand while the body acts. `packClips`/`unpackClips` keep many in one file.
+
 A pianist (`@ericrius1/cast/piano`) plays a seat at any `Playable` keyboard (`pianoPlayable(geometry, sound)` for a
 piano). `p.sit(playable, from, yaw)`, then `p.playScore(score)` plays a `{ notes: { note, t0, t1, vel }[], pedal:
 { t, down }[], duration }` on the frames' dt, calling `noteOn`, `noteOff` and `pedalSet`. Pass
