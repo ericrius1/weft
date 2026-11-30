@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1
+
+Against 0.8.0. The clip pass keeps a low hand outside the hips and what hangs from them (`rig.ts`), as the rig's own free
+hands are kept outside the torso: a captured actor's hand on his hip went into a wide robe's skirt (World, Katara's
+Officer at Alcatraz). An ellipse about the chest's frame (half-width the larger of 0.16 m x size and 1.05 x the
+shoulders' half-width, 0.15 m x size deep), faded in from just below the chest to the hips, only ever pushing a hand
+out. No API change.
+
 ## 0.8.0
 
 Against 0.7.7. Motion capture: real actors' movement played on any person's body, fitted to it, under the rig's own
