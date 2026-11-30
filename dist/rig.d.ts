@@ -3,6 +3,7 @@ import type { HeroAsset } from './asset.js';
 import { Face, type FaceState } from './face.js';
 import type { BodyGoal, BodyPose } from './body/solve.js';
 import { HandSolve } from './fingers.js';
+import { type ClipPose } from './clip.js';
 /** what the body should be doing with the water (bending.ts) */
 export interface BendPose {
     mode: 'idle' | 'draw' | 'hold' | 'push' | 'throw' | 'swirl' | 'wave' | 'flow' | 'freeze' | 'melt' | 'carryIce';
@@ -221,6 +222,15 @@ export interface RigInput {
         w: number;
         look: V3 | null;
     } | null;
+    /** a motion capture over the rest by w (clip.ts: a ClipPlayer's pose, a Clip's sample): the body as the clip has it,
+     *  fitted to hers (her bones' lengths along its ways, her rest turned onto the actor's), her feet on her ground and
+     *  planted where the clip's are down, the hands' goals (`hold`) over its arms by their weights, the head turned toward
+     *  `look` by lookW (0.5). Her face, hair and cloth follow from the body as it ends up */
+    clip?: {
+        pose: ClipPose;
+        w: number;
+        lookW?: number;
+    } | null;
     /** (Gong Bong) dancing on the spot to the music, over the rest: the pelvis dropped (m: the knees bend under it),
      *  shifted to the left (m), the chest turned (rad, + to the left) and rocked (rad, + forward), rolled (rad, + its
      *  left shoulder down), the head nodded (rad, + down) and tilted (rad, + toward the left shoulder) */
@@ -433,6 +443,15 @@ export declare class HeroRig {
     private bodyNormal;
     /** the arms' own state while the body poses them (their springs, swivels and turns kept apart from the rest's) */
     private bodyArm;
+    /** a clip's (RigInput.clip): its weight last frame, its arms' own state, her rest turned onto each clip's actor's
+     *  (per clip), each foot's plant (where it went down, its way then, how far it's held there), the hips' drop to
+     *  reach the ground, the head's turn toward the look */
+    private clipWas;
+    private clipArm;
+    private clipNormal;
+    private clipSwing;
+    private clipFoot;
+    private clipLook;
     /** each finger's curl toward its target (smoothed: a finger presses quickly and lifts a touch slower) */
     private tipsW;
     /** the hands as hands (fingers.ts: null for a body whose fingers aren't three bones each), their solves carried frame
@@ -693,6 +712,14 @@ export declare class HeroRig {
      *  rest's gait steps them back under her). Let go after a fade they're the gait's own, and a foot mid-step steps on:
      *  planted at a kneel's as she walked off, one was left behind her for a whole stride, her hips sinking to reach it */
     private bodyRelease;
+    /** a motion capture's pose (clip.ts) fitted to her body: each bone along the clip's way at her own length, turned as
+     *  the actor's is from his rest (hers turned onto his first, bone by bone), the hips at the clip's height for her legs,
+     *  each foot on her ground at the clip's lift and held where it went down while the clip's foot is down, the knees
+     *  bent to reach, the hips let down if a leg can't; the arms through her own arm (its fit, its fingers) to the clip's
+     *  wrists and elbows, the hands' goals (`hold`) over them by their weights; the head turned toward the look */
+    private clipPass;
+    /** the clip let go: the gait's feet planted where the clip's last were */
+    private clipRelease;
     private swapArmState;
     private chainSkip;
     /** the chains' bones and the props' (posed after from their parents: left out of a blend) */

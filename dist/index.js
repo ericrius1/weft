@@ -22,4 +22,5 @@ export * from './body/measure.js';
 export * from './body/solve.js';
 export * from './body/yoga.js';
 export * from './pose.js';
+export * from './clip.js';
 //# sourceMappingURL=index.js.map

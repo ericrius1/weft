@@ -45,6 +45,7 @@ them at once.
 | `perform` | articulation: `notesAt`, `Heat`, `beatGroove`, `glance`, `splitHands`, `fingersFor`, `stringFor`, `stopAt`, `Bow`, `strum`, `travel`, `SprungFingers`, `reachFinger3`, `mixGoal`, `handSize` |
 | `piano` | `Pianist` (alias `Performer`) and `Playable`: a pianist's mind for a `HeroRig`'s seat; `forHand(len)` for a built hand (`prior`, `reach`, `pitch`, `hover`, `idleHover`, `fingerIn`, `blackIn`, `idleW`, `idleLift`, `idleClear`, `idleRelease`) |
 | `pose` | `AangRig` (alias `PoseRig`): a body posed whole from a `Pose` |
+| `clip` | motion capture on any body: `parseBVH`, `clipFromBVH(text, { from, to, loop, settle, map })` (the CMU library's and Mixamo's skeletons known by their joints' names, `CMU_MAP`, `MIXAMO_MAP`, or a `BoneMap` of your own), `Clip` (`sample(t)`, `period`, `travel`), `ClipPose`, `mixPose`, `ClipPlayer` (`play(clip, { at, fade })`, `update(dt)`), `packClips`/`unpackClips` (one file of many: ~8 kB a second); played by `HeroRig` through `RigInput.clip` |
 | `body/solve`, `body/anatomy`, `body/measure`, `body/yoga`, `body/handprior` | the whole-body solver (`HeroRig.bodyKit`), joints' ranges, reading a posed body, yoga's poses as goals, real pianists' hands as a prior (`KEYS_PRIOR`, held with `HandGoal.prior`) |
 
 ## Using it
@@ -60,6 +61,25 @@ rig.update({ dt, time, pos, yaw, vel, speed, running, onGround, wade: 0, landImp
   pose: { mode: 'idle', target: [0, 0, 0], intensity: 0, t: 0 }, look: null, wind: [0, 0, 0], ground } satisfies RigInput);
 skinBuffer.write(rig.dq.subarray(0, rig.nBones * 8)); // your shader's dual quaternions
 ```
+
+Motion capture (`clip`, cast 0.8.0) over the rig's own life, fitted to whichever body plays it:
+
+```ts
+import { clipFromBVH, ClipPlayer } from '@ericrius1/cast/clip';
+const talk = clipFromBVH(bvhText, { from: 2.4, to: 17.4, loop: true }); // or unpackClips(bytes) from a pack
+const player = new ClipPlayer(); player.play(talk, { at: seed % talk.period });
+// each frame: the clip's body, the hold's hands over its arms, the head a little toward the look
+rig.update({ ...input, hold, look, clip: { pose: player.update(dt)!, w: 1, lookW: 0.6 } });
+```
+
+The clip is the actor's pose in his own facing (each bone's way and turn, the hips' height, each ankle's lift and
+whether that foot is down), so the rig puts it on her: her bones' lengths along its ways, her rest turned onto his
+bone by bone (an A-pose body plays a T-pose capture), her feet on her `ground` and held where they went down while
+the clip's are down, the hips let down where a shorter leg can't reach, her own arm (its fit, its fingers) to the
+clip's wrists and elbows. `hold`'s goals go over the clip's arms by their weights (a lantern carried, a point), and
+her face, hair and cloth follow from the body as it ends up. Blend it in and out with `w`; the gait's feet are planted
+where the clip's were when it lets go. "In place" (`settle`, 0.6 s): the clip's slow drift and turning are taken out,
+kept in `travel` for root motion.
 
 Settings that are the project's to choose:
 
