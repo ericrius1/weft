@@ -1,6 +1,6 @@
 {
   "name": "@ericrius1/cast",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "The cast's procedural character runtime, shared by every project: the hero rig (gait, flight, swimming, seats and holds, the arm fit with elbow continuity, finger IK, verlet hair and cloth, the face), garments, strands, a stroke planner for anything swung, keyed tracks, the whole-body solver, and the articulation of a body playing an instrument. CPU only, no renderer.",
   "type": "module",
   "license": "MIT",
@@ -43,5 +43,5 @@
     "MIGRATION.md",
     "LICENSE"
   ],
-  "gitHead": "fc3d3071f48b070314789f9b7cfee09b8978405f"
+  "gitHead": "b56b3df9ba0b8910dfdb04643683c85188c375d6"
 }

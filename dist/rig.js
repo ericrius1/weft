@@ -3032,6 +3032,7 @@ export class HeroRig {
         const LEG = [[13, 14, 15, 16], [17, 18, 19, 20]];
         const legs = [];
         let drop = 0;
+        const st = clamp(C.stance ?? 1, 0.3, 1.5);
         for (let pass = 0; pass < 2; pass++) {
             setPelvis(drop);
             legs.length = 0;
@@ -3041,6 +3042,12 @@ export class HeroRig {
                 const lt = this.len[bi['thigh' + T]], ls = this.len[bi['shin' + T]];
                 const hip = this.skinPoint(bi.pelvis, B[bi['thigh' + T]].head);
                 const knee = add(hip, scale(dirW(kt), lt)), raw = add(knee, scale(dirW(ks), ls));
+                // (the feet's spread about the middle scaled, across her facing)
+                if (st !== 1) {
+                    const mid = this.skinPoint(bi.pelvis, sk.pelvis), lat = (raw[0] - mid[0]) * left[0] + (raw[2] - mid[2]) * left[2];
+                    raw[0] += left[0] * lat * (st - 1);
+                    raw[2] += left[2] * lat * (st - 1);
+                }
                 const tgt = [raw[0], I.ground(raw[0], raw[2]) + sk['ankle' + T][1] + Math.max(P.lift[s], -0.02) * Lt, raw[2]];
                 if (pass === 1) {
                     const F = this.clipFoot[s], c = P.contact[s];

@@ -225,11 +225,13 @@ export interface RigInput {
     /** a motion capture over the rest by w (clip.ts: a ClipPlayer's pose, a Clip's sample): the body as the clip has it,
      *  fitted to hers (her bones' lengths along its ways, her rest turned onto the actor's), her feet on her ground and
      *  planted where the clip's are down, the hands' goals (`hold`) over its arms by their weights, the head turned toward
-     *  `look` by lookW (0.5). Her face, hair and cloth follow from the body as it ends up */
+     *  `look` by lookW (0.5), the feet's spread about her middle scaled by `stance` (1: as captured; less for a long robe
+     *  or skirt, which a wide-legged actor's stance splits). Her face, hair and cloth follow from the body as it ends up */
     clip?: {
         pose: ClipPose;
         w: number;
         lookW?: number;
+        stance?: number;
     } | null;
     /** (Gong Bong) dancing on the spot to the music, over the rest: the pelvis dropped (m: the knees bend under it),
      *  shifted to the left (m), the chest turned (rad, + to the left) and rocked (rad, + forward), rolled (rad, + its
