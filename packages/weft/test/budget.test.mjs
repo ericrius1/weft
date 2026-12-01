@@ -52,3 +52,20 @@ test('the least scale held and still late: starved', () => {
   assert.equal(kit.renderScale, 0.7);
   assert.ok(starved >= 1);
 });
+
+test('paced mode recovers via roomy after 30 s smooth at max scale, and paused ignores frames', () => {
+  let roomy = 0, starved = 0;
+  const fb = new FrameBudget(28, { min: 0.7, max: 1, byPace: true });
+  fb.roomy = () => roomy++;
+  fb.starved = () => starved++;
+  const kit = kitAt(1);
+  run(fb, kit, 1, 16.7);
+  run(fb, kit, 60 * 32, 16.7);
+  assert.equal(roomy, 1);
+
+  fb.paused = true;
+  kit.renderScale = 0.7;
+  run(fb, kit, 1800, 50);
+  assert.equal(starved, 0);
+  assert.equal(kit.renderScale, 0.7);
+});

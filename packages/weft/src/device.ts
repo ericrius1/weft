@@ -78,7 +78,11 @@ export class LoadGuard<P extends string = string> {
     const s = this.read(keys.safe);
     this.cap = this.valid(s) ? s : null;
     if (this.crashed) this.lower(this.below(this.crashed));
-    if (typeof addEventListener !== 'undefined') addEventListener('pagehide', () => this.write(keys.guard, null));
+    if (typeof addEventListener !== 'undefined') {
+      const clean = () => this.write(keys.guard, null);
+      addEventListener('pagehide', clean);
+      addEventListener('beforeunload', clean);
+    }
   }
   /** one step lighter than `p` on the ladder (null at its foot, or off it) */
   below(p: P): P | null {
@@ -123,6 +127,11 @@ export class LoadGuard<P extends string = string> {
   /** the GPU failed while the page was shown: the next load a step lighter than this one */
   failed() {
     if (this.running) this.lower(this.below(this.running));
+    this.write(this.keys.guard, null);
+  }
+  /** mark this load cleanly settled/exited (e.g. on an intentional desktop app quit before settle() elapses) */
+  clear() {
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
     this.write(this.keys.guard, null);
   }
   /** forget the cap (a profile chosen by hand) */
