@@ -29,6 +29,8 @@ export interface KitOptions {
     hdr?: boolean | 'force';
     /** max unused compiled GPU pipelines kept warm in LRU across site evictions so revisits pay 0 ms compile (default 192; 0 disables) */
     warmPipelines?: number;
+    /** cap frames in flight via queue.onSubmittedWorkDone (0: uncapped; default 2, 0 on WebKit whose callback lags ~40 ms) */
+    maxInFlight?: number;
 }
 /** how the canvas is set up: SDR (the preferred 8-bit format, values 0..1) or HDR (rgba16float with extended tone
  *  mapping: values past 1 are brighter than SDR white, up to the display's headroom). Either way the last pass writes
@@ -155,6 +157,8 @@ export declare class Kit {
     manual: boolean;
     /** cap the loop's rate (0: every animation frame). 30 on a 60 Hz display renders every other refresh */
     maxFps: number;
+    /** max frames allowed in flight on the GPU queue before skipping rAF ticks (0: uncapped) */
+    maxInFlight: number;
     /** holds a GPU frame-time budget by moving renderScale (null: off) — see AutoResolution */
     autoRes: AutoResolution | null;
     /** an app's compile scheduler (null: every pipeline compiles the moment it's declared) — see Compiler */
@@ -176,6 +180,8 @@ export declare class Kit {
     private frameCb;
     private lastNow_;
     private lastTick;
+    private inFlight;
+    private inFlightSince;
     private ran;
     private cbPool;
     private runDepth;

@@ -35,6 +35,8 @@ export declare class LoadGuard<P extends string = string> {
     settle(frameIndex: () => number, seconds?: number): void;
     /** the GPU failed while the page was shown: the next load a step lighter than this one */
     failed(): void;
+    /** mark this load cleanly settled/exited (e.g. on an intentional desktop app quit before settle() elapses) */
+    clear(): void;
     /** forget the cap (a profile chosen by hand) */
     reset(): void;
     private valid;

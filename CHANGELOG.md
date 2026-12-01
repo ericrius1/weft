@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.29
+
+Frames-in-flight cap, paced `roomy` recovery on Apple GPUs, pauseable `FrameBudget`, and clean-exit `LoadGuard`; 100% backwards-compatible.
+
+- **Frames-in-flight cap (`src/kit.ts` `KitOptions.maxInFlight` / `kit.maxInFlight`)**: `kit.loop()` waits on `queue.onSubmittedWorkDone()` when `inFlight >= maxInFlight` (default `2`, `0` on WebKit where the callback lags ~40 ms, `0` disables; manual `step()` unaffected, 2 s safety escape). Prevents Metal/D3D12 command queues from backing up 350–500 ms under GPU contention.
+- **Paced `roomy` recovery & `FrameBudget.paused` (`src/budget.ts`)**: `paceFrames()` (used on Apple GPUs / WebKit where GPU timestamps overlap) now calls `watchRoomPaced()` so governors can step quality back up after 30 s of smooth full-scale frames instead of only ever stepping down. `FrameBudget.paused` freezes scaling, starvation, and recovery while a desktop window is unfocused or background-throttled.
+- **Clean-exit `LoadGuard` (`src/device.ts`)**: listens to `beforeunload` in addition to `pagehide` and exposes `guard.clear()` so intentional quits within the settle window never trigger false profile downgrades.
+
 ## 0.2.28
 
 The TAAU's reactive mask: translucent things that move by themselves stay crisp.

@@ -37,6 +37,8 @@ export class FrameBudget extends AutoResolution {
     starved = null;
     /** told when there's room to spare (see above) */
     roomy = null;
+    /** pause budget tracking, scaling and starvation (e.g. while a desktop window is unfocused or throttled) */
+    paused = false;
     keep;
     byPace;
     queued = 0;
@@ -68,7 +70,7 @@ export class FrameBudget extends AutoResolution {
         if (typeof document !== 'undefined')
             document.addEventListener('visibilitychange', () => this.restart());
     }
-    restart() { this.queued = 0; this.frames = 0; this.since = 0; this.gaps.length = 0; this.lastFrame = 0; this.lateShare = 0; }
+    restart() { this.queued = 0; this.frames = 0; this.since = 0; this.gaps.length = 0; this.lastFrame = 0; this.lateShare = 0; this.room = 0; }
     remember(s) {
         if (!this.keep)
             return;
@@ -100,6 +102,7 @@ export class FrameBudget extends AutoResolution {
         // (starved here: a quarter of the frames late, lately, at the least scale)
         this.lateShare += ((late ? 1 : 0) - this.lateShare) * 0.03;
         this.watchStarve(kit, kit.renderScale <= this.min + 0.011 && this.lateShare > 0.25);
+        this.watchRoomPaced(kit, late, gap / 1000);
         this.onTime += gap / 1000;
         this.framesSince++;
         if (late)
@@ -162,7 +165,25 @@ export class FrameBudget extends AutoResolution {
             this.room += dt;
         else
             this.room = 0;
-        if (this.room > 30 && now - this.starveAt > 60000 && (!this.roomAt || now - this.roomAt > 60000)) {
+        if (this.room > 30 && (!this.starveAt || now - this.starveAt > 60000) && (!this.roomAt || now - this.roomAt > 60000)) {
+            this.room = 0;
+            this.roomAt = now;
+            this.roomy();
+        }
+    }
+    /** paced recovery (Apple GPUs / WebKit, where GPU timestamps aren't trusted): at full scale with virtually no late
+     *  frames for 30 s, give back a step the governor took earlier */
+    watchRoomPaced(kit, late, dtSec) {
+        if (!this.roomy)
+            return;
+        const now = performance.now();
+        if (kit.renderScale >= this.max - 0.011 && this.lateShare < 0.02 && !late)
+            this.room += Math.min(dtSec, 0.1);
+        else if (kit.renderScale < this.max - 0.011 || this.lateShare >= 0.05)
+            this.room = 0;
+        else if (late)
+            this.room = Math.max(0, this.room - 2);
+        if (this.room > 30 && (!this.starveAt || now - this.starveAt > 60000) && (!this.roomAt || now - this.roomAt > 60000)) {
             this.room = 0;
             this.roomAt = now;
             this.roomy();
@@ -170,6 +191,10 @@ export class FrameBudget extends AutoResolution {
     }
     overAtLeast(kit, ms) { return ms > 0 && kit.renderScale <= this.min + 0.011 && ms > this.budgetMs * 1.2; }
     update(kit) {
+        if (this.paused) {
+            this.restart();
+            return;
+        }
         this.remember(kit.renderScale);
         // (AutoResolution paces by itself where the GPU's timestamps aren't trusted: here this pacing does)
         if (this.byPace || (kit.profiler.available && !kit.profiler.trusted)) {

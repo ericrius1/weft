@@ -14,6 +14,7 @@ import { STAGE, TEX } from './gpuconst';
 import { Profiler } from './profiler';
 import { DebugOverlay } from './debug';
 import { warmMips } from './images';
+import { isWebKit } from './device';
 export class WebGPUUnavailable extends Error {
 }
 const COMPILE_INFO_WAIT = 4000;
@@ -182,6 +183,8 @@ export class Kit {
     manual = false;
     /** cap the loop's rate (0: every animation frame). 30 on a 60 Hz display renders every other refresh */
     maxFps = 0;
+    /** max frames allowed in flight on the GPU queue before skipping rAF ticks (0: uncapped) */
+    maxInFlight;
     /** holds a GPU frame-time budget by moving renderScale (null: off) — see AutoResolution */
     autoRes = null;
     /** an app's compile scheduler (null: every pipeline compiles the moment it's declared) — see Compiler */
@@ -203,6 +206,8 @@ export class Kit {
     frameCb = null;
     lastNow_ = 0;
     lastTick = 0;
+    inFlight = 0;
+    inFlightSince = 0;
     ran = [];
     cbPool = [];
     runDepth = 0;
@@ -226,6 +231,7 @@ export class Kit {
         this.renderScale = opts.renderScale ?? 1;
         this.maxPixelRatio = opts.maxPixelRatio ?? 2;
         this.warmLimit = opts.warmPipelines ?? 192;
+        this.maxInFlight = opts.maxInFlight ?? (isWebKit() ? 0 : 2);
         const ctx = canvas.getContext('webgpu');
         if (!ctx)
             throw new WebGPUUnavailable('Could not create a WebGPU canvas context.');
@@ -287,6 +293,7 @@ export class Kit {
         this.overlay = new DebugOverlay(this, !parent);
         if (!parent) {
             device.lost.then((info) => {
+                this.inFlight = 0;
                 if (info.reason !== 'destroyed')
                     this.report('device', 'device lost', `${info.message || 'the GPU device was lost'} — reload the page`);
             });
@@ -679,6 +686,13 @@ export class Kit {
         this.guard('overlay', () => this.overlay.frame(this.ran));
         if (this.autoRes)
             this.guard('autoRes', () => this.autoRes.update(this));
+        if (!this.manual && this.frameCb && this.maxInFlight > 0 && this.ran.length > 0) {
+            this.inFlight++;
+            if (this.inFlight === 1)
+                this.inFlightSince = performance.now();
+            this.queue.onSubmittedWorkDone().then(() => { this.inFlight = Math.max(0, this.inFlight - 1); if (this.inFlight > 0)
+                this.inFlightSince = performance.now(); }, () => { this.inFlight = Math.max(0, this.inFlight - 1); });
+        }
     }
     // (a frame's own parts report what goes wrong and carry on: one bad frame never stops the loop)
     guard(label, fn) {
@@ -773,6 +787,12 @@ export class Kit {
         const tick = (now) => {
             if (this.manual)
                 return;
+            // (frames-in-flight cap: wait for the GPU to drain a slot so a slow or contended card never builds a multi-frame
+            // backlog; 2 s safety escape prevents a broken driver callback from wedging the loop)
+            if (this.maxInFlight > 0 && this.inFlight >= this.maxInFlight && now - this.inFlightSince < 2000) {
+                requestAnimationFrame(tick);
+                return;
+            }
             // (capped: skip refreshes until a frame's worth of time has gone; a few ms of slack absorbs rAF jitter)
             if (this.maxFps > 0 && this.lastTick && now - this.lastTick < 1000 / this.maxFps - 4) {
                 requestAnimationFrame(tick);

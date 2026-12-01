@@ -16,6 +16,8 @@ export declare class FrameBudget extends AutoResolution {
     starved: (() => void) | null;
     /** told when there's room to spare (see above) */
     roomy: (() => void) | null;
+    /** pause budget tracking, scaling and starvation (e.g. while a desktop window is unfocused or throttled) */
+    paused: boolean;
     readonly keep: string | null;
     readonly byPace: boolean;
     private queued;
@@ -44,6 +46,9 @@ export declare class FrameBudget extends AutoResolution {
     /** `over`: this frame over budget at the least scale */
     private watchStarve;
     private watchRoom;
+    /** paced recovery (Apple GPUs / WebKit, where GPU timestamps aren't trusted): at full scale with virtually no late
+     *  frames for 30 s, give back a step the governor took earlier */
+    private watchRoomPaced;
     private overAtLeast;
     update(kit: Kit): void;
 }
