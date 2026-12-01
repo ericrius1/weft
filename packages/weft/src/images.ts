@@ -33,24 +33,38 @@ export interface ImageTextureOptions {
 /** one texture of the bitmaps (more than one: a 2D array, one a layer; all the first one's size) */
 export function textureFromBitmaps(kit: Kit, bitmaps: ImageBitmap[], o: ImageTextureOptions = {}): Texture {
   const w = bitmaps[0].width, h = bitmaps[0].height;
-  const make = (label: string, mw: number, mh: number) => kit.texture({
-    label, format: o.srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', size: [mw, mh, bitmaps.length],
-    mips: o.mips ? 'full' : 1, view: bitmaps.length > 1 ? '2d-array' : undefined,
+  const label = o.label ?? 'image';
+  const format = o.srgb ? 'rgba8unorm-srgb' : 'rgba8unorm';
+  const make = (lbl: string, mw: number, mh: number, layers = bitmaps.length, mips: 'full' | number = o.mips ? 'full' : 1) => kit.texture({
+    label: lbl, format, size: [mw, mh, layers],
+    mips, view: layers > 1 ? '2d-array' : undefined,
   });
-  const t = make(o.label ?? 'image', w, h);
-  bitmaps.forEach((b, i) => kit.queue.copyExternalImageToTexture({ source: b }, { texture: t.gpu, origin: [0, 0, i] }, [w, h, 1]));
-  if (o.mips) generateMips(kit, t);
   let k = 0;
   const cap = o.max ?? Infinity;
   while (o.mips && Math.max(w, h) >> k > cap) k++;
-  if (!k) return t;
-  const fit = make(t.label, w >> k, h >> k);
-  const enc = kit.device.createCommandEncoder({ label: `${t.label}.fit` });
-  for (let i = 0; i < bitmaps.length; i++) enc.copyTextureToTexture({ texture: t.gpu, mipLevel: k, origin: [0, 0, i] }, { texture: fit.gpu, origin: [0, 0, i] }, [w >> k, h >> k, 1]);
-  kit.queue.submit([enc.finish()]);
+  if (!k) {
+    const t = make(label, w, h);
+    bitmaps.forEach((b, i) => kit.queue.copyExternalImageToTexture({ source: b }, { texture: t.gpu, origin: [0, 0, i] }, [w, h, 1]));
+    if (o.mips) generateMips(kit, t);
+    return t;
+  }
+  // (downsample one layer at a time through a single-layer scratch texture so an N-layer array never spikes N*full-res
+  // VRAM on a phone, and release the scratch through kit.release() so proxied kits remove it from tracking too)
+  const fw = Math.max(1, w >> k), fh = Math.max(1, h >> k);
+  const fit = make(label, fw, fh);
+  const scratch = make(`${label}.fit`, w, h, 1, k + 1);
+  try {
+    for (let i = 0; i < bitmaps.length; i++) {
+      kit.queue.copyExternalImageToTexture({ source: bitmaps[i] }, { texture: scratch.gpu }, [w, h, 1]);
+      generateMips(kit, scratch);
+      const enc = kit.device.createCommandEncoder({ label: `${label}.fit.${i}` });
+      enc.copyTextureToTexture({ texture: scratch.gpu, mipLevel: k }, { texture: fit.gpu, origin: [0, 0, i] }, [fw, fh, 1]);
+      kit.queue.submit([enc.finish()]);
+    }
+  } finally {
+    kit.release(scratch);
+  }
   generateMips(kit, fit);
-  t.gpu.destroy();
-  kit.textures.delete(t);
   return fit;
 }
 
@@ -58,15 +72,23 @@ export function textureFromBitmaps(kit: Kit, bitmaps: ImageBitmap[], o: ImageTex
 export async function loadImageTexture(kit: Kit, url: string, o: ImageTextureOptions = {}, init?: RequestInit) {
   const mip = o.mips ? warmMips(kit, [o.srgb ? 'rgba8unorm-srgb' : 'rgba8unorm']) : null;
   const bm = await loadBitmap(url, init);
-  if (mip) await mip;
-  return textureFromBitmaps(kit, [bm], { label: url, ...o });
+  try {
+    if (mip) await mip;
+    return textureFromBitmaps(kit, [bm], { label: url, ...o });
+  } finally {
+    bm.close();
+  }
 }
 /** images as one 2D array texture, a layer each */
 export async function loadImageArray(kit: Kit, urls: string[], o: ImageTextureOptions = {}, init?: RequestInit) {
   const mip = o.mips ? warmMips(kit, [o.srgb ? 'rgba8unorm-srgb' : 'rgba8unorm']) : null;
   const bms = await Promise.all(urls.map((u) => loadBitmap(u, init)));
-  if (mip) await mip;
-  return textureFromBitmaps(kit, bms, o);
+  try {
+    if (mip) await mip;
+    return textureFromBitmaps(kit, bms, o);
+  } finally {
+    for (const b of bms) b.close();
+  }
 }
 
 // (a tiny pipeline made synchronously the first time a format's asked for: the kit's own compile asynchronously, so a
