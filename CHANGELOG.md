@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.31
+
+Memory-safe `textureFromBitmaps` / `loadImageTexture` / `loadImageArray` (`src/images.ts`): when `max` downsamples an image array, downsample layer by layer through a single-layer scratch texture (8× lower peak VRAM on 8-layer arrays), release the scratch via `kit.release()` so proxied kits remove it from tracking, and `close()` decoded `ImageBitmap`s after upload.
+
 ## 0.2.30
 
 Idle-sleeping low `maxFps` caps in `kit.loop()` (`src/kit.ts`): when `kit.maxFps <= 15` (e.g. an unfocused desktop window), the loop sleeps via `setTimeout` instead of spinning `requestAnimationFrame` every 60–120 Hz vsync (letting OS compositors and ProMotion idle cleanly), and wakes on the very next vsync when `kit.maxFps` is raised or cleared.
