@@ -181,8 +181,22 @@ export class Kit {
     debug;
     /** stop the rAF loop (headless capture drives frames with step(dt)) */
     manual = false;
-    /** cap the loop's rate (0: every animation frame). 30 on a 60 Hz display renders every other refresh */
-    maxFps = 0;
+    maxFps_ = 0;
+    sleepTimer = null;
+    tickFn = null;
+    /** cap the loop's rate (0: every animation frame). 30 on a 60 Hz display renders every other refresh; low caps
+     *  (≤15 fps, e.g. unfocused background) sleep via setTimeout instead of spinning rAF at 60–120 Hz and wake immediately
+     *  when the cap is raised or cleared */
+    get maxFps() { return this.maxFps_; }
+    set maxFps(v) {
+        this.maxFps_ = v;
+        if (this.sleepTimer !== null && (!v || v > 15)) {
+            clearTimeout(this.sleepTimer);
+            this.sleepTimer = null;
+            if (this.tickFn && !this.manual)
+                requestAnimationFrame(this.tickFn);
+        }
+    }
     /** max frames allowed in flight on the GPU queue before skipping rAF ticks (0: uncapped) */
     maxInFlight;
     /** holds a GPU frame-time budget by moving renderScale (null: off) — see AutoResolution */
@@ -793,10 +807,20 @@ export class Kit {
                 requestAnimationFrame(tick);
                 return;
             }
-            // (capped: skip refreshes until a frame's worth of time has gone; a few ms of slack absorbs rAF jitter)
-            if (this.maxFps > 0 && this.lastTick && now - this.lastTick < 1000 / this.maxFps - 4) {
-                requestAnimationFrame(tick);
-                return;
+            // (capped: skip refreshes until a frame's worth of time has gone; a few ms of slack absorbs rAF jitter. Low caps
+            // sleep via setTimeout so an unfocused window doesn't spin 120 Hz rAF and wake the OS compositor every vsync)
+            if (this.maxFps_ > 0 && this.lastTick) {
+                const wait = 1000 / this.maxFps_ - (now - this.lastTick);
+                if (wait > 4) {
+                    if (this.maxFps_ <= 15 && wait > 50) {
+                        this.sleepTimer = setTimeout(() => { this.sleepTimer = null; if (!this.manual)
+                            requestAnimationFrame(tick); }, Math.min(Math.round(wait - 16), 1000));
+                    }
+                    else {
+                        requestAnimationFrame(tick);
+                    }
+                    return;
+                }
             }
             this.lastTick = now;
             const dt = this.lastNow_ ? (now - this.lastNow_) / 1000 : 1 / 60;
@@ -808,6 +832,7 @@ export class Kit {
                 requestAnimationFrame(tick);
             }
         };
+        this.tickFn = tick;
         requestAnimationFrame(tick);
     }
     /** the animation frame the loop last stepped on: its timestamp (ms, performance.now()'s clock, as
